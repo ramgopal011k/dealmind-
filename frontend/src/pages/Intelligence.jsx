@@ -11,7 +11,6 @@ import {
 } from 'lucide-react'
 import { useAsync } from '../lib/useAsync'
 import { useConnection } from '../lib/useConnection'
-import { getIntelligence } from '../services/api'
 import { cx, formatCompact, formatDate, formatRelative, stageTone, statusTone } from '../lib/format'
 import { Badge, EmptyState, ErrorState, SectionCard, Skeleton } from '../components/primitives'
 
@@ -63,7 +62,7 @@ function StatCard({ label, value, hint, tone = 'neutral', icon: Icon, loading })
 }
 
 export default function Intelligence() {
-  const { isDemo, mode } = useConnection()
+  const { isDemo, mode, path, api: { getIntelligence } } = useConnection()
   const { status, data, error, reload } = useAsync(getIntelligence, [mode])
   const loading = status === 'loading' && !data
 
@@ -110,7 +109,7 @@ export default function Intelligence() {
             Portfolio-wide signals extracted from recorded customer conversations.
           </p>
         </div>
-        <Link to="/deals" className="btn btn-ghost">
+        <Link to={path('/deals')} className="btn btn-ghost">
           Open pipeline
           <ArrowUpRight className="size-3.5" />
         </Link>
@@ -188,7 +187,7 @@ export default function Intelligence() {
                     const dealConcerns = openConcerns.filter((c) => c.dealId === deal.id)
                     return (
                       <li key={deal.id} className="row-hover">
-                        <Link to={`/deals/${deal.id}`} className="block px-4 py-3">
+                        <Link to={path(`/deals/${deal.id}`)} className="block px-4 py-3">
                           <div className="flex flex-wrap items-start justify-between gap-2">
                             <div className="flex min-w-0 items-center gap-2.5">
                               <span className="flex size-7 shrink-0 items-center justify-center rounded-[6px] border border-line bg-[#15181c] text-[9.5px] font-semibold text-ink-2">

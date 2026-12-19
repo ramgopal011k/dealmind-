@@ -1,0 +1,73 @@
+from threading import Lock
+from time import monotonic
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import Depends, HTTPException, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from jwt import PyJWKClient, decode, get_unverified_header
+from jwt.exceptions import InvalidTokenError, PyJWKClientConnectionError, PyJWTError
+
+from .schemas.account import Account
+
+
+ALGORITHMS = {"ES256", "RS256"}
+bearer = HTTPBearer(auto_error=False)
+
+
+class TokenVerifier:
+    def __init__(self, project_url: str):
+        self.issuer = f"{project_url.rstrip('/')}/auth/v1"
+        self.keys = PyJWKClient(f"{self.issuer}/.well-known/jwks.json", lifespan=300, timeout=4)
+        self._refresh_after = 0.0
+        self._lock = Lock()
+
+    def subject(self, token: str) -> UUID:
+        if len(token) > 16_384:
+            raise InvalidTokenError
+        header = get_unverified_header(token)
+        algorithm, kid = header.get("alg"), header.get("kid")
+        if not isinstance(algorithm, str) or algorithm not in ALGORITHMS:
+            raise InvalidTokenError
+        if not isinstance(kid, str) or not kid or len(kid) > 200:
+            raise InvalidTokenError
+
+        with self._lock:
+            key = self.keys.match_kid(self.keys.get_signing_keys(), kid)
+            if key is None and monotonic() >= self._refresh_after:
+                self._refresh_after = monotonic() + 30
+                key = self.keys.match_kid(self.keys.get_signing_keys(refresh=True), kid)
+        if key is None or key.algorithm_name != algorithm:
+            raise InvalidTokenError
+        claims = decode(
+            token, key.key, algorithms=[algorithm], issuer=self.issuer, audience="authenticated",
+            options={"require": ["exp", "iat", "iss", "aud", "sub"]},
+        )
+        if claims.get("role") != "authenticated" or claims.get("is_anonymous", False) is not False:
+            raise InvalidTokenError
+        return UUID(claims["sub"])
+
+
+def current_account(
+    request: Request,
+    credential: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> Account:
+    unauthenticated = HTTPException(
+        status_code=401, detail="Authentication required", headers={"WWW-Authenticate": "Bearer"},
+    )
+    verifier = request.app.state.token_verifier
+    if credential is None or verifier is None:
+        raise unauthenticated
+    try:
+        user_id = verifier.subject(credential.credentials)
+    except PyJWKClientConnectionError:
+        raise HTTPException(status_code=503, detail="Sign-in is temporarily unavailable") from None
+    except (PyJWTError, ValueError, TypeError, AttributeError):
+        raise unauthenticated from None
+    account = request.app.state.database.active_account(user_id)
+    if account is None:
+        raise HTTPException(status_code=403, detail="Your workspace access is not active")
+    return account
+
+
+AccountDependency = Annotated[Account, Depends(current_account)]

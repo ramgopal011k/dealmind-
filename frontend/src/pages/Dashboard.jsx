@@ -15,7 +15,6 @@ import {
 } from 'lucide-react'
 import { useAsync } from '../lib/useAsync'
 import { useConnection } from '../lib/useConnection'
-import { getDashboard } from '../services/api'
 import {
   cx,
   formatCompact,
@@ -67,9 +66,10 @@ function MetricCard({ label, value, hint, icon: Icon, tone = 'neutral', loading 
 }
 
 function DealRow({ deal }) {
+  const { path } = useConnection()
   return (
     <Link
-      to={`/deals/${deal.id}`}
+      to={path(`/deals/${deal.id}`)}
       className="row-hover grid grid-cols-[1fr_auto] items-center gap-3 border-b border-line/70 px-4 py-2.5 last:border-b-0 sm:grid-cols-[minmax(0,1.6fr)_minmax(0,0.9fr)_minmax(0,0.8fr)_auto]"
     >
       <div className="flex min-w-0 items-center gap-2.5">
@@ -99,7 +99,7 @@ function DealRow({ deal }) {
 
 export default function Dashboard() {
   const navigate = useNavigate()
-  const { isDemo, mode } = useConnection()
+  const { isDemo, mode, path, api: { getDashboard } } = useConnection()
   const { status, data, error, reload } = useAsync(getDashboard, [mode])
 
   const loading = status === 'loading' && !data
@@ -146,11 +146,11 @@ export default function Dashboard() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Link to="/deals" className="btn btn-ghost">
+          <Link to={path('/deals')} className="btn btn-ghost">
             View all deals
             <ArrowUpRight className="size-3.5" />
           </Link>
-          <button type="button" onClick={() => navigate('/deals?new=1')} className="btn btn-primary">
+          <button type="button" onClick={() => navigate(path('/deals?new=1'))} className="btn btn-primary">
             <Plus className="size-3.5" />
             New deal
           </button>
@@ -207,7 +207,7 @@ export default function Dashboard() {
               title="Recent deals"
               className="xl:col-span-8"
               action={
-                <Link to="/deals" className="text-[11px] font-medium text-ink-3 transition-colors hover:text-ink">
+                <Link to={path('/deals')} className="text-[11px] font-medium text-ink-3 transition-colors hover:text-ink">
                   All deals →
                 </Link>
               }
@@ -222,7 +222,7 @@ export default function Dashboard() {
                   title="No deals yet"
                   description="Create your first deal to start capturing conversations, concerns and briefings."
                   action={
-                    <button type="button" className="btn btn-primary" onClick={() => navigate('/deals?new=1')}>
+                    <button type="button" className="btn btn-primary" onClick={() => navigate(path('/deals?new=1'))}>
                       <Plus className="size-3.5" />
                       New deal
                     </button>
@@ -299,7 +299,7 @@ export default function Dashboard() {
                     return (
                       <li key={item.id} className="border-b border-line/70 last:border-b-0">
                         <Link
-                          to={`/deals/${item.dealId}`}
+                          to={path(`/deals/${item.dealId}`)}
                           className="row-hover flex items-start gap-3 px-4 py-2.5"
                         >
                           <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md border border-line bg-[#15181c]">
@@ -350,7 +350,7 @@ export default function Dashboard() {
                 <ul>
                   {atRisk.slice(0, 4).map((deal) => (
                     <li key={deal.id} className="border-b border-line/70 last:border-b-0">
-                      <Link to={`/deals/${deal.id}`} className="row-hover block px-4 py-2.5">
+                      <Link to={path(`/deals/${deal.id}`)} className="row-hover block px-4 py-2.5">
                         <div className="flex items-center justify-between gap-2">
                           <p className="truncate text-[12.5px] font-medium text-ink">{deal.company}</p>
                           <span className="num shrink-0 text-[11.5px] text-ink-2">{formatCompact(deal.value)}</span>

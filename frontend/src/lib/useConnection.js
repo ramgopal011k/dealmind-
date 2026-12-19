@@ -1,18 +1,12 @@
-import { useSyncExternalStore } from 'react'
-import { connect, connection } from '../services/api'
+import { createContext, useContext } from 'react'
+
+export const WorkspaceContext = createContext(null)
+export const SessionContext = createContext(null)
 
 export function useConnection() {
-  const mode = useSyncExternalStore(
-    (cb) => connection.subscribe(cb),
-    () => connection.mode,
-  )
-  return {
-    mode,
-    reason: connection.reason,
-    baseUrl: connection.baseUrl,
-    isDemo: mode === 'demo',
-    isLive: mode === 'live',
-    isConnecting: mode === 'connecting',
-    retry: connect,
-  }
+  return useContext(WorkspaceContext)
+}
+
+export function useSession() {
+  return useContext(SessionContext)
 }

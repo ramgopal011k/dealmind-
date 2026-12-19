@@ -1,8 +1,8 @@
 /**
  * Demo data + a local "AI" engine.
  *
- * Used only when the backend API is unreachable. Everything the UI shows from
- * this file is clearly labelled as demo data in the interface. Mutations
+ * Used by the public demo route. Everything the UI shows from this file is
+ * clearly labelled as demo data in the interface. Mutations
  * (create deal, add interaction) persist to localStorage so the demo survives
  * a refresh.
  */
@@ -23,7 +23,7 @@ const money = (value) =>
     maximumFractionDigits: 0,
   }).format(value)
 
-const seed = () => ({
+export const samplePortfolio = () => ({
   deals: [
     {
       id: 'deal-acme',
@@ -564,7 +564,7 @@ function load() {
   } catch {
     /* ignore corrupt storage */
   }
-  cache = seed()
+  cache = samplePortfolio()
   save(cache)
   return cache
 }
@@ -579,7 +579,7 @@ function save(next) {
 }
 
 export function resetDemoData() {
-  cache = seed()
+  cache = samplePortfolio()
   save(cache)
 }
 

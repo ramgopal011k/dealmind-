@@ -1,23 +1,31 @@
+from datetime import UTC, datetime
+from uuid import UUID
+
 import pytest
+from alembic import command
+from alembic.config import Config
 from fastapi.testclient import TestClient
 
-from app.config import Settings
+from app.config import BACKEND_DIR, Settings
+from app.database import Database, current_workspace
 from app.main import create_app
 
 
+TEST_WORKSPACE = UUID(int=1)
 DEAL_INPUT = {
     "company_name": "Acme",
     "deal_value": 25000.55,
-    "stage": "Evaluation",
-    "status": "Open",
+    "stage": "Qualification",
+    "status": "On Track",
 }
 
 
 @pytest.fixture
-def settings(tmp_path):
+def empty_settings(tmp_path):
     return Settings(
         _env_file=None,
         supabase_db_url=None,
+        supabase_url=None,
         groq_api_key=None,
         hindsight_api_key=None,
         sqlite_path=tmp_path / "dealmind.sqlite3",
@@ -25,9 +33,39 @@ def settings(tmp_path):
     )
 
 
+def migrate(settings, revision="head"):
+    config = Config(str(BACKEND_DIR / "alembic.ini"))
+    config.attributes["settings"] = settings
+    command.upgrade(config, revision)
+
+
+def add_workspace(settings, workspace_id, name="Test workspace"):
+    database = Database(settings)
+    try:
+        with database.engine.begin() as connection:
+            connection.execute(database.workspaces.insert().values(
+                id=workspace_id, name=name, created_at=datetime.now(UTC),
+            ))
+    finally:
+        database.engine.dispose()
+
+
+@pytest.fixture
+def settings(empty_settings):
+    migrate(empty_settings)
+    add_workspace(empty_settings, TEST_WORKSPACE)
+    return empty_settings
+
+
+def workspace_client(settings, workspace_id=TEST_WORKSPACE):
+    app = create_app(settings)
+    app.dependency_overrides[current_workspace] = lambda: workspace_id
+    return TestClient(app)
+
+
 @pytest.fixture
 def client(settings):
-    with TestClient(create_app(settings)) as client:
+    with workspace_client(settings) as client:
         yield client
 
 

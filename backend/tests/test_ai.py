@@ -2,13 +2,11 @@ import json
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
-from app.main import create_app
 from app.schemas.ai import INSUFFICIENT_RECORDS
 from app.services import llm_service
-from conftest import post_deal, post_note
+from conftest import post_deal, post_note, workspace_client
 
 
 @pytest.fixture
@@ -23,9 +21,7 @@ def provider(monkeypatch, settings):
                 http_client=httpx.Client(transport=httpx.MockTransport(handler)), **kwargs
             ),
         )
-        return TestClient(
-            create_app(settings.model_copy(update={"groq_api_key": SecretStr("test-key")}))
-        )
+        return workspace_client(settings.model_copy(update={"groq_api_key": SecretStr("test-key")}))
 
     return open_client
 

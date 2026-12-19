@@ -1,6 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, field_serializer
 
@@ -41,7 +42,7 @@ class RecentInteraction(Interaction):
 
 
 class PortfolioSignal(Signal):
-    deal_id: int
+    deal_id: UUID
 
 
 class DealPriority(BaseModel):

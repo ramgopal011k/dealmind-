@@ -1,119 +1,107 @@
-/**
- * Central API layer.
- *
- * Every network call in the app goes through this file. Components never build
- * URLs. The backend contract is documented in docs/API_CONTRACT.md.
- *
- * Modes
- *  - "live":  the backend answered the health probe; all calls hit the API.
- *  - "demo":  the backend is unreachable; clearly labelled fictional data is
- *             served from services/demo.js and persisted in localStorage.
- *
- * The mode is never switched silently: `subscribe` notifies the UI so a banner
- * can tell the user which source they are looking at.
- */
+import { createClient } from '@supabase/supabase-js'
 
-import { demo } from './demo'
+export const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000').replace(/\/$/, '')
 
-export const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000').replace(/\/$/, '')
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
+const supabaseKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
+export const authConfigured = Boolean(supabaseUrl && supabaseKey)
+let supabase
+
+function authClient() {
+  if (!authConfigured) throw new ApiError('Sign-in is not configured. You can still explore the sample demo.', 503)
+  supabase ??= createClient(supabaseUrl, supabaseKey)
+  return supabase.auth
+}
 
 export class ApiError extends Error {
-  constructor(message, status, detail) {
+  constructor(message, status) {
     super(message)
     this.name = 'ApiError'
     this.status = status
-    this.detail = detail
   }
 }
 
-/* ------------------------------------------------------------ connection */
-
-let mode = 'connecting' // connecting | live | demo
-let reason = null
-const listeners = new Set()
-
-export const connection = {
-  get mode() {
-    return mode
-  },
-  get reason() {
-    return reason
-  },
-  get baseUrl() {
-    return API_BASE
-  },
-  subscribe(fn) {
-    listeners.add(fn)
-    return () => listeners.delete(fn)
-  },
+const messages = {
+  401: 'Your session has ended. Please sign in again.',
+  403: 'Your account does not have access to this workspace. Contact your workspace owner.',
+  404: 'The requested record could not be found.',
+  422: 'Please check the information you entered and try again.',
+  429: 'Too many requests. Wait a moment and try again.',
+  502: 'DealMind could not verify the AI response. Please try again.',
+  503: 'DealMind is temporarily unavailable. Please try again shortly.',
 }
 
-function setMode(next, why = null) {
-  if (mode === next && reason === why) return
-  mode = next
-  reason = why
-  listeners.forEach((fn) => fn(mode, why))
-}
-
-/** One cheap request decides whether we talk to the backend or to demo data. */
-export async function connect() {
-  const candidates = [`${API_BASE}/api/health`, `${API_BASE}/health`]
-  for (const url of candidates) {
-    try {
-      const ctrl = new AbortController()
-      const timer = setTimeout(() => ctrl.abort(), 1800)
-      const res = await fetch(url, { signal: ctrl.signal, headers: { Accept: 'application/json' } })
-      clearTimeout(timer)
-      if (res.ok) {
-        setMode('live')
-        return 'live'
-      }
-    } catch {
-      /* try the next probe */
-    }
+export function subscribeSession(onSession) {
+  if (!authConfigured) {
+    onSession(null)
+    return () => {}
   }
-  setMode('demo', `No response from ${API_BASE}`)
-  return 'demo'
+  const auth = authClient()
+  const { data: { subscription } } = auth.onAuthStateChange((event, session) => onSession(session, event))
+  void auth.startAutoRefresh()
+  return () => {
+    subscription.unsubscribe()
+    void auth.stopAutoRefresh()
+  }
 }
 
-/* --------------------------------------------------------------- request */
+export async function signIn(email, password) {
+  const { error } = await authClient().signInWithPassword({ email, password })
+  if (error) {
+    throw new ApiError(
+      error.status === 429 ? messages[429] : 'Unable to sign in. Check your email and password and try again.',
+      error.status,
+    )
+  }
+}
 
-async function request(path, { method = 'GET', body, timeout = 20000 } = {}) {
+export async function signOut() {
+  const { error } = await authClient().signOut({ scope: 'local' })
+  if (error) throw new ApiError('Could not sign out. Please try again.', error.status)
+}
+
+export async function updatePassword(password) {
+  const { error } = await authClient().updateUser({ password })
+  if (error) {
+    throw new ApiError(
+      error.code === 'weak_password' ? 'Choose a stronger password.' : 'Could not save the password. Try a fresh setup link.',
+      error.status,
+    )
+  }
+}
+
+async function request(path, userId, { method = 'GET', body, timeout = 20000 } = {}) {
+  const { data: { session }, error } = await authClient().getSession()
+  if (error || !session || session.user.id !== userId) throw new ApiError(messages[401], 401)
+
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), timeout)
   try {
     const res = await fetch(`${API_BASE}${path}`, {
       method,
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${session.access_token}`,
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
+      cache: 'no-store',
       signal: ctrl.signal,
     })
-    const text = await res.text()
-    let data = null
-    if (text) {
-      try {
-        data = JSON.parse(text)
-      } catch {
-        data = text
-      }
-    }
-    if (!res.ok) {
-      const detail =
-        (data && (data.detail || data.message || data.error)) || `Request failed with status ${res.status}`
-      throw new ApiError(typeof detail === 'string' ? detail : JSON.stringify(detail), res.status, data)
-    }
-    return data
-  } catch (err) {
-    if (err instanceof ApiError) throw err
-    if (err.name === 'AbortError') throw new ApiError('The request timed out. The backend did not respond in time.', 0)
-    setMode('demo', `Lost connection to ${API_BASE}`)
-    throw new ApiError(`Cannot reach the DealMind API at ${API_BASE}.`, 0)
+    if (!res.ok) throw new ApiError(messages[res.status] || 'DealMind could not complete the request.', res.status)
+    return await res.json()
+  } catch (error) {
+    if (error instanceof ApiError) throw error
+    if (error.name === 'AbortError') throw new ApiError('The request timed out. Please try again.', 0)
+    throw new ApiError('Cannot reach DealMind. Check your connection and try again.', 0)
   } finally {
     clearTimeout(timer)
   }
 }
 
-/* ---------------------------------------------------------- normalisation */
+export function getAccount(userId) {
+  return request('/api/me', userId)
+}
 
 const arr = (data, ...keys) => {
   if (Array.isArray(data)) return data
@@ -268,95 +256,103 @@ const qs = (params = {}) => {
   return str ? `?${str}` : ''
 }
 
-export async function getDashboard() {
-  if (mode !== 'live') return demo.dashboard()
-  const data = await request('/api/dashboard')
-  const metricsRaw = data.metrics ?? data.stats ?? data
-  const deals = arr(data, 'deals', 'recentDeals', 'recent_deals').map(normalizeDeal)
+export function workspaceApi(userId) {
+  const call = (path, options) => request(path, userId, options)
+
+  async function getDashboard() {
+    const data = await call('/api/dashboard')
+    const metricsRaw = data.metrics ?? data.stats ?? data
+    const deals = arr(data, 'deals', 'recentDeals', 'recent_deals').map(normalizeDeal)
+    return {
+      metrics: {
+        totalDeals: Number(first(metricsRaw, 'totalDeals', 'total_deals', 'total') ?? deals.length),
+        pipelineValue: Number(first(metricsRaw, 'pipelineValue', 'pipeline_value', 'pipeline') ?? 0),
+        atRiskDeals: Number(first(metricsRaw, 'atRiskDeals', 'at_risk_deals', 'at_risk') ?? 0),
+        recentActivity: Number(first(metricsRaw, 'recentActivity', 'recent_activity', 'activity') ?? 0),
+        wonValue: Number(first(metricsRaw, 'wonValue', 'won_value') ?? 0),
+      },
+      deals,
+      interactions: arr(data, 'interactions', 'recentInteractions', 'recent_interactions').map(
+        normalizeInteraction,
+      ),
+      pipeline: arr(data, 'pipeline', 'stages').map((s) => ({
+        stage: first(s, 'stage', 'name') ?? '',
+        count: Number(first(s, 'count', 'deals') ?? 0),
+        value: Number(first(s, 'value', 'total') ?? 0),
+      })),
+    }
+  }
+
+  async function getDeals({ search = '' } = {}) {
+    const data = await call(`/api/deals${qs({ search })}`)
+    return arr(data, 'deals', 'items', 'results').map(normalizeDeal)
+  }
+
+  async function getDeal(id) {
+    const data = await call(`/api/deals/${encodeURIComponent(id)}`)
+    return normalizeDealDetail(data.deal ?? data.data ?? data)
+  }
+
+  async function createDeal(payload) {
+    const body = {
+      company: payload.company,
+      value: Number(payload.value),
+      stage: payload.stage,
+      status: payload.status,
+    }
+    const data = await call('/api/deals', { method: 'POST', body })
+    return normalizeDeal(data.deal ?? data.data ?? data)
+  }
+
+  async function getInteractions(dealId) {
+    const data = await call(`/api/deals/${encodeURIComponent(dealId)}/interactions`)
+    return arr(data, 'interactions', 'items', 'timeline').map(normalizeInteraction)
+  }
+
+  async function addInteraction(dealId, payload) {
+    const data = await call(`/api/deals/${encodeURIComponent(dealId)}/interactions`, {
+      method: 'POST',
+      body: {
+        type: payload.type,
+        title: payload.title,
+        content: payload.content,
+      },
+    })
+    return normalizeInteraction(data.interaction ?? data.data ?? data)
+  }
+
+  async function generateBriefing(dealId) {
+    const data = await call(`/api/deals/${encodeURIComponent(dealId)}/briefing`, { method: 'POST' })
+    return normalizeBriefing(data)
+  }
+
+  async function askDealMind(dealId, question) {
+    const data = await call(`/api/deals/${encodeURIComponent(dealId)}/ask`, {
+      method: 'POST',
+      body: { question },
+    })
+    return normalizeAnswer(data)
+  }
+
+  async function getIntelligence() {
+    const data = await call('/api/intelligence')
+    return {
+      deals: arr(data, 'deals').map(normalizeDeal),
+      concerns: arr(data, 'concerns').map(normalizeConcern),
+      objections: arr(data, 'objections').map(normalizeObjection),
+      interactions: arr(data, 'interactions').map(normalizeInteraction),
+    }
+  }
+
   return {
-    metrics: {
-      totalDeals: Number(first(metricsRaw, 'totalDeals', 'total_deals', 'total') ?? deals.length),
-      pipelineValue: Number(first(metricsRaw, 'pipelineValue', 'pipeline_value', 'pipeline') ?? 0),
-      atRiskDeals: Number(first(metricsRaw, 'atRiskDeals', 'at_risk_deals', 'at_risk') ?? 0),
-      recentActivity: Number(first(metricsRaw, 'recentActivity', 'recent_activity', 'activity') ?? 0),
-      wonValue: Number(first(metricsRaw, 'wonValue', 'won_value') ?? 0),
-    },
-    deals,
-    interactions: arr(data, 'interactions', 'recentInteractions', 'recent_interactions').map(
-      normalizeInteraction,
-    ),
-    pipeline: arr(data, 'pipeline', 'stages').map((s) => ({
-      stage: first(s, 'stage', 'name') ?? '',
-      count: Number(first(s, 'count', 'deals') ?? 0),
-      value: Number(first(s, 'value', 'total') ?? 0),
-    })),
+    getDashboard,
+    getDeals,
+    getDeal,
+    createDeal,
+    getInteractions,
+    addInteraction,
+    generateBriefing,
+    askDealMind,
+    getIntelligence,
   }
-}
-
-export async function getDeals({ search = '' } = {}) {
-  if (mode !== 'live') return demo.listDeals({ search })
-  const data = await request(`/api/deals${qs({ search })}`)
-  return arr(data, 'deals', 'items', 'results').map(normalizeDeal)
-}
-
-export async function getDeal(id) {
-  if (mode !== 'live') return demo.getDeal(id)
-  const data = await request(`/api/deals/${encodeURIComponent(id)}`)
-  return normalizeDealDetail(data.deal ?? data.data ?? data)
-}
-
-export async function createDeal(payload) {
-  if (mode !== 'live') return demo.createDeal(payload)
-  const body = {
-    company: payload.company,
-    value: Number(payload.value),
-    stage: payload.stage,
-    status: payload.status,
-  }
-  const data = await request('/api/deals', { method: 'POST', body })
-  return normalizeDeal(data.deal ?? data.data ?? data)
-}
-
-export async function getInteractions(dealId) {
-  if (mode !== 'live') {
-    const deal = await demo.getDeal(dealId)
-    return deal.interactions
-  }
-  const data = await request(`/api/deals/${encodeURIComponent(dealId)}/interactions`)
-  return arr(data, 'interactions', 'items', 'timeline').map(normalizeInteraction)
-}
-
-export async function addInteraction(dealId, payload) {
-  if (mode !== 'live') return demo.addInteraction(dealId, payload)
-  const data = await request(`/api/deals/${encodeURIComponent(dealId)}/interactions`, {
-    method: 'POST',
-    body: {
-      type: payload.type,
-      title: payload.title,
-      content: payload.content,
-    },
-  })
-  return normalizeInteraction(data.interaction ?? data.data ?? data)
-}
-
-export async function generateBriefing(dealId) {
-  if (mode !== 'live') return demo.briefing(dealId)
-  const data = await request(`/api/deals/${encodeURIComponent(dealId)}/briefing`, { method: 'POST' })
-  return normalizeBriefing(data)
-}
-
-export async function askDealMind(dealId, question) {
-  if (mode !== 'live') return demo.ask(dealId, question)
-  const data = await request(`/api/deals/${encodeURIComponent(dealId)}/ask`, {
-    method: 'POST',
-    body: { question },
-  })
-  return normalizeAnswer(data)
-}
-
-/** Portfolio-level view for /intelligence. */
-export async function getIntelligence() {
-  if (mode !== 'live') return demo.intelligence()
-  const deals = await getDeals()
-  return { deals, concerns: [], objections: [], interactions: [] }
 }

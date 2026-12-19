@@ -17,7 +17,6 @@ import {
 } from 'lucide-react'
 import { useAsync } from '../lib/useAsync'
 import { useConnection } from '../lib/useConnection'
-import { generateBriefing, getDeal } from '../services/api'
 import {
   cx,
   formatCompact,
@@ -188,7 +187,11 @@ function ObjectionsCard({ objections, onCite }) {
 
 export default function DealDetail() {
   const { id } = useParams()
-  const { isDemo, mode } = useConnection()
+  return <DealWorkspace key={id} id={id} />
+}
+
+function DealWorkspace({ id }) {
+  const { isDemo, mode, path, api: { generateBriefing, getDeal } } = useConnection()
   const { status, data: deal, error, reload } = useAsync(() => getDeal(id), [id, mode])
   const [briefing, setBriefing] = useState({ status: 'idle', data: null, error: null })
   const [highlight, setHighlight] = useState({ id: null, key: 0 })
@@ -213,7 +216,7 @@ export default function DealDetail() {
     } catch (err) {
       setBriefing({ status: 'error', data: null, error: err })
     }
-  }, [id])
+  }, [id, generateBriefing])
 
   const onSaved = useCallback(
     (saved) => {
@@ -234,7 +237,7 @@ export default function DealDetail() {
             title="Deal not found"
             description="This deal does not exist in the current workspace, or the backend has not seeded it yet."
             action={
-              <Link to="/deals" className="btn btn-primary">
+              <Link to={path('/deals')} className="btn btn-primary">
                 Back to deals
               </Link>
             }
@@ -287,7 +290,7 @@ export default function DealDetail() {
     <div className="mx-auto max-w-[1440px] space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Link
-          to="/deals"
+          to={path('/deals')}
           className="inline-flex items-center gap-1.5 text-[11.5px] text-ink-3 transition-colors hover:text-ink"
         >
           <ArrowLeft className="size-3.5" />

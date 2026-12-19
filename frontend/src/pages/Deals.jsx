@@ -13,7 +13,6 @@ import {
 } from 'lucide-react'
 import { useAsync } from '../lib/useAsync'
 import { useConnection } from '../lib/useConnection'
-import { createDeal, getDeals } from '../services/api'
 import {
   STAGES,
   STATUSES,
@@ -39,6 +38,7 @@ import {
 const FILTER_STAGES = ['All', 'Discovery', 'Proposal', 'Negotiation', 'Closed Won']
 
 function CreateDealForm({ onClose }) {
+  const { path, api: { createDeal } } = useConnection()
   const navigate = useNavigate()
   const { push } = useToast()
   const [values, setValues] = useState({ company: '', value: '', stage: 'Discovery', status: 'New' })
@@ -75,7 +75,7 @@ function CreateDealForm({ onClose }) {
       })
       push({ title: 'Deal created', description: `${created.company} added to your pipeline.`, tone: 'success' })
       onClose()
-      if (created.id) navigate(`/deals/${created.id}`)
+      if (created.id) navigate(path(`/deals/${created.id}`))
     } catch (err) {
       setSubmitError(err.message || 'Could not create the deal.')
     } finally {
@@ -180,7 +180,7 @@ function SortHeader({ label, active, dir, onClick, className = '' }) {
 
 export default function Deals() {
   const [params, setParams] = useSearchParams()
-  const { isDemo, mode } = useConnection()
+  const { isDemo, mode, path, api: { getDeals } } = useConnection()
   const [search, setSearch] = useState(params.get('search') ?? '')
   const [stage, setStage] = useState('All')
   const [status, setStatus] = useState('All')
@@ -402,7 +402,7 @@ export default function Deals() {
                 {filtered.map((deal) => (
                   <li key={deal.id} className="border-b border-line/70 last:border-b-0">
                     <Link
-                      to={`/deals/${deal.id}`}
+                      to={path(`/deals/${deal.id}`)}
                       className="row-hover group grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.1fr)_36px] items-center gap-3 px-4 py-2.5"
                     >
                       <div className="flex min-w-0 items-center gap-2.5">
@@ -443,7 +443,7 @@ export default function Deals() {
             <ul className="divide-y divide-line md:hidden">
               {filtered.map((deal) => (
                 <li key={deal.id}>
-                  <Link to={`/deals/${deal.id}`} className="row-hover block px-4 py-3">
+                  <Link to={path(`/deals/${deal.id}`)} className="row-hover block px-4 py-3">
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2.5">
                         <span className="flex size-7 shrink-0 items-center justify-center rounded-[6px] border border-line bg-[#15181c] text-[9.5px] font-semibold text-ink-2">
@@ -480,7 +480,7 @@ export default function Deals() {
         open={showCreate}
         onClose={closeCreate}
         title="Create deal"
-        description="Add an opportunity to Northstar Sales. It is saved through the backend API."
+        description={isDemo ? "Add a sample opportunity in this browser." : "Add an opportunity to your workspace."}
       >
         <CreateDealForm onClose={closeCreate} />
       </Modal>

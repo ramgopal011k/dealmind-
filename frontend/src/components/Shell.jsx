@@ -2,23 +2,21 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   Bell,
-  ChevronsUpDown,
   CircleAlert,
   Command,
   Database,
   LayoutDashboard,
   Menu,
   Plus,
-  RefreshCw,
+  LogOut,
   Search,
   Settings,
   Sparkles,
   Users,
   X,
 } from 'lucide-react'
-import { cx, formatCompact, formatRelative, statusTone } from '../lib/format'
+import { cx, formatCompact, formatRelative, initials, statusTone } from '../lib/format'
 import { useConnection } from '../lib/useConnection'
-import { getDeals } from '../services/api'
 import { resetDemoData } from '../services/demo'
 import { Avatar, Badge, useToast } from './primitives'
 
@@ -53,32 +51,27 @@ const NAV = [
 /* ----------------------------------------------------------------- sidebar */
 
 function SidebarContent({ onNavigate }) {
-  const { isDemo, isLive, isConnecting, baseUrl, retry } = useConnection()
+  const { account, isDemo, path } = useConnection()
 
   return (
     <div className="flex h-full flex-col">
       <div className="flex h-14 items-center px-3.5">
-        <Link to="/" onClick={onNavigate} className="group flex items-center gap-2.5 rounded-md">
+        <Link to={path('/')} onClick={onNavigate} className="group flex items-center gap-2.5 rounded-md">
           <LogoMark />
           <span className="text-[13.5px] font-semibold tracking-[-0.015em] text-ink">DealMind</span>
         </Link>
       </div>
 
       <div className="px-2.5">
-        <button
-          type="button"
-          className="flex w-full items-center gap-2.5 rounded-lg border border-line bg-[#0e1013] px-2 py-1.5 text-left transition-colors hover:border-line-2 hover:bg-[#121519]"
-          aria-label="Workspace: Northstar Sales"
-        >
+        <div className="flex w-full items-center gap-2.5 rounded-lg border border-line bg-[#0e1013] px-2 py-1.5">
           <span className="flex size-6 items-center justify-center rounded-[5px] bg-[#1c1f26] text-[10px] font-semibold text-ink-2">
-            NS
+            {initials(account.workspace_name)}
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[12px] font-medium text-ink">Northstar Sales</span>
-            <span className="block truncate text-[10.5px] text-ink-3">Enterprise workspace</span>
+            <span className="block truncate text-[12px] font-medium text-ink">{account.workspace_name}</span>
+            <span className="block truncate text-[10.5px] text-ink-3">{isDemo ? 'Sample data' : 'Private workspace'}</span>
           </span>
-          <ChevronsUpDown className="size-3.5 shrink-0 text-ink-3" />
-        </button>
+        </div>
       </div>
 
       <nav className="mt-5 px-2.5" aria-label="Primary">
@@ -87,7 +80,7 @@ function SidebarContent({ onNavigate }) {
           {NAV.map(({ to, label, icon: Icon, end }) => (
             <li key={to}>
               <NavLink
-                to={to}
+                to={path(to)}
                 end={end}
                 onClick={onNavigate}
                 className={({ isActive }) =>
@@ -119,7 +112,7 @@ function SidebarContent({ onNavigate }) {
       <div className="mt-5 px-2.5">
         <p className="eyebrow px-2 pb-1.5">Account</p>
         <NavLink
-          to="/settings"
+          to={path('/settings')}
           onClick={onNavigate}
           className={({ isActive }) =>
             cx(
@@ -134,38 +127,11 @@ function SidebarContent({ onNavigate }) {
       </div>
 
       <div className="mt-auto space-y-2 p-2.5">
-        <div className="rounded-lg border border-line bg-[#0e1013] p-2.5">
-          <div className="flex items-center gap-1.5">
-            <span
-              className={cx(
-                'size-1.5 rounded-full',
-                isLive ? 'bg-good' : isDemo ? 'bg-warn' : 'animate-pulse bg-ink-3',
-              )}
-            />
-            <span className="text-[11px] font-medium text-ink-2">
-              {isLive ? 'Live API connected' : isDemo ? 'Demo mode' : 'Connecting…'}
-            </span>
-          </div>
-          <p className="mt-1 truncate font-mono text-[10px] text-ink-3" title={baseUrl}>
-            {isLive ? baseUrl.replace(/^https?:\/\//, '') : isDemo ? 'backend unreachable' : baseUrl}
-          </p>
-          {!isLive && (
-            <button
-              type="button"
-              onClick={() => retry()}
-              className="mt-2 inline-flex items-center gap-1 text-[10.5px] font-medium text-brand-2 transition-opacity hover:opacity-80"
-            >
-              <RefreshCw className={cx('size-3', isConnecting && 'animate-spin')} />
-              Retry connection
-            </button>
-          )}
-        </div>
-
         <div className="flex items-center gap-2 rounded-lg px-1 py-1">
-          <Avatar name="Rhea Kapoor" size={26} />
+          <Avatar name={account.full_name} size={26} />
           <div className="min-w-0 flex-1">
-            <p className="truncate text-[11.5px] font-medium text-ink">Rhea Kapoor</p>
-            <p className="truncate text-[10px] text-ink-3">Account Executive</p>
+            <p className="truncate text-[11.5px] font-medium text-ink">{account.full_name}</p>
+            <p className="truncate text-[10px] text-ink-3 capitalize">{account.role}</p>
           </div>
         </div>
       </div>
@@ -176,6 +142,7 @@ function SidebarContent({ onNavigate }) {
 /* ------------------------------------------------------------------ topbar */
 
 function GlobalSearch() {
+  const { path, api: { getDeals } } = useConnection()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [deals, setDeals] = useState([])
@@ -225,7 +192,7 @@ function GlobalSearch() {
   const submit = (e) => {
     e.preventDefault()
     setOpen(false)
-    navigate(query.trim() ? `/deals?search=${encodeURIComponent(query.trim())}` : '/deals')
+    navigate(path(query.trim() ? `/deals?search=${encodeURIComponent(query.trim())}` : '/deals'))
   }
 
   return (
@@ -274,7 +241,7 @@ function GlobalSearch() {
                     onClick={() => {
                       setOpen(false)
                       setQuery('')
-                      navigate(`/deals/${d.id}`)
+                      navigate(path(`/deals/${d.id}`))
                     }}
                     className="row-hover flex w-full items-center gap-2.5 px-3 py-2 text-left"
                   >
@@ -310,6 +277,7 @@ function GlobalSearch() {
 }
 
 function Notifications() {
+  const { path } = useConnection()
   const [open, setOpen] = useState(false)
   const ref = useRef(null)
 
@@ -346,7 +314,7 @@ function Notifications() {
               signals are available today on the dashboard.
             </p>
             <Link
-              to="/intelligence"
+              to={path('/intelligence')}
               onClick={() => setOpen(false)}
               className="mt-3 inline-flex text-[11.5px] font-medium text-brand-2 hover:underline"
             >
@@ -364,7 +332,18 @@ function UserMenu() {
   const ref = useRef(null)
   const navigate = useNavigate()
   const { push } = useToast()
-  const { isDemo } = useConnection()
+  const { account, isDemo, path, signOut } = useConnection()
+  const [signingOut, setSigningOut] = useState(false)
+
+  const leave = async () => {
+    setSigningOut(true)
+    try {
+      await signOut()
+    } catch (error) {
+      push({ title: 'Sign-out failed', description: error.message, tone: 'error' })
+      setSigningOut(false)
+    }
+  }
 
   useEffect(() => {
     const onClick = (e) => {
@@ -383,15 +362,15 @@ function UserMenu() {
         aria-expanded={open}
         className="flex items-center gap-2 rounded-md border border-transparent p-0.5 transition-colors hover:border-line"
       >
-        <Avatar name="Rhea Kapoor" size={27} />
+        <Avatar name={account.full_name} size={27} />
       </button>
       {open && (
         <div className="animate-fade-up absolute right-0 z-50 mt-2 w-60 overflow-hidden rounded-lg border border-line-2 bg-[#101215] shadow-[0_30px_80px_-30px_rgba(0,0,0,1)]">
           <div className="flex items-center gap-2.5 border-b border-line px-3 py-3">
-            <Avatar name="Rhea Kapoor" size={32} />
+            <Avatar name={account.full_name} size={32} />
             <div className="min-w-0">
-              <p className="truncate text-[12px] font-medium text-ink">Rhea Kapoor</p>
-              <p className="truncate text-[10.5px] text-ink-3">rhea@northstar.example</p>
+              <p className="truncate text-[12px] font-medium text-ink">{account.full_name}</p>
+              <p className="truncate text-[10.5px] text-ink-3">{account.email || account.workspace_name}</p>
             </div>
           </div>
           <div className="p-1">
@@ -399,14 +378,14 @@ function UserMenu() {
               type="button"
               onClick={() => {
                 setOpen(false)
-                navigate('/settings')
+                navigate(path('/settings'))
               }}
               className="row-hover flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[12px] text-ink-2 hover:text-ink"
             >
               <Settings className="size-3.5" />
               Workspace settings
             </button>
-            {isDemo && (
+            {isDemo ? (
               <button
                 type="button"
                 onClick={() => {
@@ -419,10 +398,12 @@ function UserMenu() {
                 <Database className="size-3.5" />
                 Reset demo data
               </button>
+            ) : (
+              <button type="button" disabled={signingOut} onClick={leave} className="row-hover flex min-h-11 w-full items-center gap-2 rounded px-2 text-left text-[12px] text-ink-2 hover:text-ink">
+                <LogOut className="size-3.5" aria-hidden="true" />
+                {signingOut ? 'Signing out…' : 'Sign out'}
+              </button>
             )}
-          </div>
-          <div className="border-t border-line px-3 py-2 text-[10.5px] text-ink-3">
-            Auth is not connected in this build
           </div>
         </div>
       )}
@@ -431,6 +412,7 @@ function UserMenu() {
 }
 
 function Topbar({ onOpenMenu, title }) {
+  const { account, path } = useConnection()
   const navigate = useNavigate()
   return (
     <header className="sticky top-0 z-40 border-b border-line bg-[#08090a]/85 backdrop-blur-md">
@@ -445,7 +427,7 @@ function Topbar({ onOpenMenu, title }) {
         </button>
 
         <div className="hidden min-w-0 items-center gap-2 lg:flex">
-          <span className="text-[12.5px] font-medium text-ink-2">Northstar Sales</span>
+          <span className="truncate text-[12.5px] font-medium text-ink-2">{account.workspace_name}</span>
           <span className="text-ink-3">/</span>
           <span className="truncate text-[12.5px] font-medium text-ink">{title}</span>
         </div>
@@ -454,7 +436,7 @@ function Topbar({ onOpenMenu, title }) {
           <div className="w-full max-w-[220px] sm:max-w-sm">
             <GlobalSearch />
           </div>
-          <button type="button" onClick={() => navigate('/deals?new=1')} className="btn btn-soft hidden sm:inline-flex">
+          <button type="button" onClick={() => navigate(path('/deals?new=1'))} className="btn btn-soft hidden sm:inline-flex">
             <Plus className="size-3.5" />
             New deal
           </button>
@@ -469,8 +451,7 @@ function Topbar({ onOpenMenu, title }) {
 /* ------------------------------------------------------------------- shell */
 
 function DemoBanner() {
-  const { isDemo, reason, retry, mode } = useConnection()
-  const [retrying, setRetrying] = useState(false)
+  const { isDemo } = useConnection()
 
   if (!isDemo) return null
 
@@ -482,22 +463,9 @@ function DemoBanner() {
           Demo mode
         </span>
         <span className="text-[11.5px] text-[#c9ab74]">
-          {reason || 'Backend unavailable'} — every deal, interaction and AI answer below is fictional sample
-          data saved in this browser.
+          Deals, interactions, and example AI answers use fictional data saved in this browser.
         </span>
-        <button
-          type="button"
-          disabled={retrying}
-          onClick={async () => {
-            setRetrying(true)
-            await retry()
-            setRetrying(false)
-          }}
-          className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-[#f7c46c] hover:underline disabled:opacity-60"
-        >
-          <RefreshCw className={cx('size-3', (retrying || mode === 'connecting') && 'animate-spin')} />
-          Retry
-        </button>
+        <Link to="/login" className="ml-auto inline-flex min-h-11 items-center text-[11px] font-medium text-[#f7c46c] underline">Sign in to a workspace</Link>
       </div>
     </div>
   )
@@ -513,8 +481,10 @@ const TITLES = [
 
 export default function Shell() {
   const location = useLocation()
+  const { isDemo } = useConnection()
   const [menuOpen, setMenuOpen] = useState(false)
-  const title = TITLES.find((t) => t.match.test(location.pathname))?.title ?? 'DealMind'
+  const pathname = isDemo ? location.pathname.slice('/demo'.length) || '/' : location.pathname
+  const title = TITLES.find((t) => t.match.test(pathname))?.title ?? 'DealMind'
 
   useEffect(() => {
     setMenuOpen(false)

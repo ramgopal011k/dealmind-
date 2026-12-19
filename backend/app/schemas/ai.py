@@ -1,4 +1,5 @@
 from datetime import datetime
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -13,7 +14,7 @@ class AskRequest(BaseModel):
 
 
 class InteractionReference(BaseModel):
-    interaction_id: int
+    interaction_id: UUID
     quote: str
     date: datetime
     type: str
@@ -25,14 +26,14 @@ class BriefingFinding(BaseModel):
 
 
 class Answer(BaseModel):
-    deal_id: int
+    deal_id: UUID
     answer: str = INSUFFICIENT_RECORDS
-    supporting_interaction_ids: list[int] = Field(default_factory=list)
+    supporting_interaction_ids: list[UUID] = Field(default_factory=list)
     evidence: list[InteractionReference] = Field(default_factory=list)
 
 
 class Briefing(BaseModel):
-    deal_id: int
+    deal_id: UUID
     generated_at: datetime
     risk_level: str
     customer_overview: str
@@ -41,5 +42,5 @@ class Briefing(BaseModel):
     recent_developments: list[str] = Field(default_factory=list)
     suggested_questions: list[str] = Field(default_factory=list)
     recommendations: list[str] = Field(default_factory=list)
-    supporting_interaction_ids: list[int] = Field(default_factory=list)
+    supporting_interaction_ids: list[UUID] = Field(default_factory=list)
     references: list[InteractionReference] = Field(default_factory=list)

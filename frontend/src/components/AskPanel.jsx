@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowUp, AlertTriangle, RotateCcw, Sparkles } from 'lucide-react'
-import { askDealMind } from '../services/api'
 import { useConnection } from '../lib/useConnection'
 import { cx } from '../lib/format'
 import { CiteChip } from './Cite'
@@ -41,7 +40,7 @@ function AnswerBody({ text }) {
 }
 
 export default function AskPanel({ dealId, company, interactionCount = 0, suggestedQuestions = [], question, onQuestionHandled, onCite }) {
-  const { isDemo } = useConnection()
+  const { isDemo, api: { askDealMind } } = useConnection()
   const [messages, setMessages] = useState(() => [
     {
       id: nextId(),
@@ -89,7 +88,7 @@ export default function AskPanel({ dealId, company, interactionCount = 0, sugges
         setBusy(false)
       }
     },
-    [dealId],
+    [dealId, askDealMind],
   )
 
   // A question asked from the briefing panel lands here.

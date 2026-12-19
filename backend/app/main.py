@@ -7,9 +7,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
+from .auth import AccountDependency, TokenVerifier
 from .config import Settings
 from .database import Database
 from .routes import ai, dashboard, deals, interactions
+from .schemas.account import Account
 from .services.llm_service import AIRateLimited, AIUnavailable, InvalidAIResponse, LLMService
 from .services.memory_service import MemoryService
 
@@ -24,8 +26,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI):
         database = Database(settings)
         try:
-            database.initialize()
             app.state.database = database
+            app.state.token_verifier = (
+                TokenVerifier(str(settings.supabase_url)) if settings.supabase_url else None
+            )
             app.state.llm = LLMService(settings)
             try:
                 app.state.memory = MemoryService(settings)
@@ -42,13 +46,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.add_middleware(
         CORSMiddleware,
         allow_origins=settings.allowed_origins,
-        allow_methods=["GET", "POST"],
-        allow_headers=["Content-Type"],
+        allow_methods=["GET", "POST", "PATCH", "DELETE"],
+        allow_headers=["Authorization", "Content-Type"],
     )
     api.include_router(deals.router, prefix="/api")
     api.include_router(interactions.router, prefix="/api")
     api.include_router(ai.router, prefix="/api")
     api.include_router(dashboard.router, prefix="/api")
+
+    @api.middleware("http")
+    async def prevent_private_cache(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path.startswith("/api/") and request.url.path != "/api/health":
+            response.headers["Cache-Control"] = "private, no-store"
+        return response
+
+    @api.get("/api/me", tags=["account"])
+    def me(account: AccountDependency) -> Account:
+        return account
 
     @api.get("/api/health", tags=["health"])
     def health() -> dict[str, str]:

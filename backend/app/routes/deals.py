@@ -1,19 +1,20 @@
 from datetime import UTC, datetime
 from typing import Annotated
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
-from ..database import Database, get_database
+from ..database import WorkspaceDatabase, get_database
 from ..schemas.deal import Deal, DealCreate
 from ..schemas.portfolio import DealDetail, DealSummary, Signal
 from ..services.portfolio_service import assess_deal, load_portfolio
 
 
 router = APIRouter(prefix="/deals", tags=["deals"])
-DatabaseDependency = Annotated[Database, Depends(get_database)]
+DatabaseDependency = Annotated[WorkspaceDatabase, Depends(get_database)]
 
 
-def require_deal(deal_id: Annotated[int, Path(gt=0)], database: DatabaseDependency) -> Deal:
+def require_deal(deal_id: UUID, database: DatabaseDependency) -> Deal:
     deal = database.get_deal(deal_id)
     if deal is None:
         raise HTTPException(status_code=404, detail="Deal not found")
@@ -33,7 +34,10 @@ def list_deals(
 
 @router.post("", status_code=201)
 def create_deal(deal: DealCreate, database: DatabaseDependency) -> DealSummary:
-    return assess_deal(database.create_deal(deal), [], datetime.now(UTC))
+    created = database.create_deal(deal)
+    if created is None:
+        raise HTTPException(status_code=422, detail="Deal owner must belong to this workspace")
+    return assess_deal(created, [], datetime.now(UTC))
 
 
 @router.get("/{deal_id}")

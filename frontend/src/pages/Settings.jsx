@@ -12,7 +12,7 @@ import {
 } from 'lucide-react'
 import { useConnection } from '../lib/useConnection'
 import { resetDemoData } from '../services/demo'
-import { cx } from '../lib/format'
+import { cx, initials } from '../lib/format'
 import { Badge, SectionCard, Spinner, useToast } from '../components/primitives'
 
 function Row({ label, value, mono = false }) {
@@ -25,22 +25,20 @@ function Row({ label, value, mono = false }) {
 }
 
 export default function Settings() {
-  const { mode, isDemo, isLive, baseUrl, reason, retry } = useConnection()
+  const { account, isDemo, baseUrl, retry } = useConnection()
   const { push } = useToast()
   const [testing, setTesting] = useState(false)
 
   const test = async () => {
     setTesting(true)
-    const result = await retry()
-    setTesting(false)
-    push({
-      title: result === 'live' ? 'Backend connected' : 'Backend unreachable',
-      description:
-        result === 'live'
-          ? 'Live data is now served from the API.'
-          : 'Still in demo mode. Check that the API is running and CORS allows this origin.',
-      tone: result === 'live' ? 'success' : 'error',
-    })
+    try {
+      await retry()
+      push({ title: 'Workspace connected', description: 'Your account could reach the API.', tone: 'success' })
+    } catch (error) {
+      push({ title: 'Connection check failed', description: error.message, tone: 'error' })
+    } finally {
+      setTesting(false)
+    }
   }
 
   return (
@@ -55,59 +53,36 @@ export default function Settings() {
       <SectionCard title="Workspace">
         <div className="flex items-center gap-3 px-4 py-3">
           <span className="flex size-9 items-center justify-center rounded-lg border border-line bg-[#15181c] text-[11px] font-semibold text-ink-2">
-            NS
+            {initials(account.workspace_name)}
           </span>
           <div className="min-w-0 flex-1">
-            <p className="text-[12.5px] font-medium text-ink">Northstar Sales</p>
-            <p className="text-[11px] text-ink-3">Enterprise workspace · hackathon demo</p>
+            <p className="text-[12.5px] font-medium text-ink">{account.workspace_name}</p>
+            <p className="text-[11px] text-ink-3">{isDemo ? 'Sample data' : 'Private workspace'}</p>
           </div>
-          <Badge tone="brand">Owner</Badge>
+          <Badge tone="brand"><span className="capitalize">{account.role}</span></Badge>
         </div>
         <div className="border-t border-line">
-          <Row label="Signed in as" value="Rhea Kapoor · rhea@northstar.example" />
-          <Row label="Seats" value="4 of 10 used" />
-          <Row label="Authentication" value="Not connected in this build" />
+          {!isDemo && <Row label="Signed in as" value={`${account.full_name} · ${account.email}`} />}
         </div>
       </SectionCard>
 
-      <SectionCard
-        title="Backend connection"
-        action={
-          <Badge tone={isLive ? 'good' : isDemo ? 'warn' : 'neutral'} dot>
-            {isLive ? 'Live' : isDemo ? 'Demo mode' : 'Connecting'}
-          </Badge>
-        }
-      >
+      {!isDemo && <SectionCard title="Backend connection">
         <div className="space-y-3 px-4 py-3">
           <div className="flex items-center gap-2">
             <Server className="size-3.5 text-ink-3" />
             <code className="min-w-0 flex-1 truncate rounded border border-line bg-[#0a0c0e] px-2 py-1 font-mono text-[11px] text-ink-2">
-              {baseUrl}
+              {baseUrl || 'Same origin'}
             </code>
             <button type="button" onClick={test} disabled={testing} className="btn btn-soft h-7 px-2 text-[11px]">
-              {testing ? <Spinner className="size-3" /> : <RefreshCw className={cx('size-3', mode === 'connecting' && 'animate-spin')} />}
+              {testing ? <Spinner className="size-3" /> : <RefreshCw className="size-3" />}
               Test
             </button>
           </div>
 
-          <p className="text-[11.5px] leading-relaxed text-ink-3">
-            {isLive
-              ? 'Every screen is reading from the backend API. Mutations are persisted server-side.'
-              : isDemo
-                ? `${reason || 'The API did not respond'}. The app is running on labelled fictional sample data stored in this browser, so the demo keeps working without a backend.`
-                : 'Checking whether the backend is reachable…'}
-          </p>
-
-          <div className="rounded-md border border-line bg-[#0a0c0e] p-2.5">
-            <p className="mb-1 text-[10px] font-medium tracking-wide text-ink-3 uppercase">Set the API base URL</p>
-            <pre className="overflow-x-auto font-mono text-[10.5px] leading-relaxed text-ink-2">
-              {`# frontend/.env\nVITE_API_BASE_URL=http://localhost:8000\n\n# then restart\nnpm run dev`}
-            </pre>
-          </div>
         </div>
-      </SectionCard>
+      </SectionCard>}
 
-      <SectionCard title="Demo data">
+      {isDemo && <SectionCard title="Demo data">
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div className="min-w-0">
             <p className="text-[12px] font-medium text-ink">Reset sample workspace</p>
@@ -118,7 +93,6 @@ export default function Settings() {
           </div>
           <button
             type="button"
-            disabled={!isDemo}
             onClick={() => {
               resetDemoData()
               push({ title: 'Demo data reset', description: 'Reloading sample workspace…', tone: 'info' })
@@ -127,10 +101,10 @@ export default function Settings() {
             className="btn btn-ghost"
           >
             <Trash2 className="size-3.5" />
-            {isDemo ? 'Reset demo data' : 'Available in demo mode'}
+            Reset demo data
           </button>
         </div>
-      </SectionCard>
+      </SectionCard>}
 
       <SectionCard title="Not implemented yet">
         <ul className="divide-y divide-line/70">

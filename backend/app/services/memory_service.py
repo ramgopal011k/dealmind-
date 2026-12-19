@@ -1,5 +1,6 @@
 import logging
 from asyncio import wait_for
+from uuid import UUID
 
 from aiohttp import ClientError
 from fastapi import Request
@@ -10,7 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 
 from ..config import Settings
-from ..database import Database
+from ..database import WorkspaceDatabase
 from ..schemas.interaction import Interaction, MemorySyncStatus
 
 
@@ -26,6 +27,9 @@ def original_history(
     """Prioritize recent notes and recalled sources while sending only original records."""
     recent = sorted(history, key=lambda record: (record.timestamp, record.id), reverse=True)
     by_document = {f"interaction-{record.id}": record for record in recent}
+    by_document.update({
+        f"interaction-{record.legacy_id}": record for record in recent if record.legacy_id is not None
+    })
     matched = {
         by_document[document_id].id: by_document[document_id]
         for document_id in document_ids
@@ -68,7 +72,7 @@ class MemoryService:
         if self.client is not None:
             await self.client.aclose()
 
-    async def sync(self, database: Database, record: Interaction) -> Interaction:
+    async def sync(self, database: WorkspaceDatabase, record: Interaction) -> Interaction:
         if self.client is None:
             return record
         try:
@@ -91,8 +95,9 @@ class MemoryService:
             return record
 
     async def context(
-        self, database: Database, deal_id: int, history: list[Interaction], query: str
+        self, database: WorkspaceDatabase, deal_id: UUID, history: list[Interaction], query: str
     ) -> list[Interaction]:
+        history = [record for record in history if record.deal_id == deal_id]
         if self.client is None or not history:
             return original_history(history)
         try:

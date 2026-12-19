@@ -9,7 +9,7 @@ import {
   Plus,
   Users,
 } from 'lucide-react'
-import { addInteraction } from '../services/api'
+import { useConnection } from '../lib/useConnection'
 import { cx, formatDate, formatTime, interactionLabel } from '../lib/format'
 import { Badge, EmptyState, Spinner, useToast } from './primitives'
 
@@ -53,6 +53,7 @@ function MemoryStatus({ status }) {
 }
 
 function Composer({ dealId, onSaved }) {
+  const { api: { addInteraction } } = useConnection()
   const [type, setType] = useState('note')
   const [content, setContent] = useState('')
   const [saving, setSaving] = useState(false)

@@ -1,36 +1,23 @@
 from datetime import UTC, datetime
-from uuid import uuid4
+from typing import Annotated
+from uuid import UUID, uuid4
 
-from fastapi import Request
-from sqlalchemy import (
-    Column,
-    DateTime,
-    ForeignKey,
-    Index,
-    Integer,
-    MetaData,
-    Numeric,
-    String,
-    Table,
-    Text,
-    create_engine,
-    event,
-    insert,
-    select,
-    update,
-)
+from fastapi import Depends, Request
+from sqlalchemy import create_engine, event, insert, select, update
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.schema import CreateSchema
 
+from .auth import AccountDependency
 from .config import BACKEND_DIR, Settings
+from .schema_v2 import workspace_schema
+from .schemas.account import Account
 from .schemas.deal import Deal, DealCreate
 from .schemas.interaction import Interaction, InteractionCreate, MemorySyncStatus
 
 
 class Database:
     def __init__(self, settings: Settings):
-        schema = None
+        self.schema = None
         if settings.supabase_db_url:
             url = make_url(settings.supabase_db_url.get_secret_value())
             if url.get_backend_name() not in {"postgres", "postgresql"}:
@@ -38,7 +25,7 @@ class Database:
             url = url.set(drivername="postgresql+psycopg").update_query_dict(
                 {"sslmode": url.query.get("sslmode", "require")}
             )
-            schema = "dealmind"
+            self.schema = "dealmind"
             self.engine = create_engine(url, pool_pre_ping=True, hide_parameters=True)
         else:
             path = BACKEND_DIR / settings.sqlite_path
@@ -48,117 +35,154 @@ class Database:
             )
             event.listen(self.engine, "connect", self._enable_foreign_keys)
 
-        self.metadata = MetaData(schema=schema)
-        self.deals = Table(
-            "deals",
-            self.metadata,
-            Column("id", Integer, primary_key=True),
-            Column("company_name", String(200), nullable=False),
-            Column("deal_value", Numeric(12, 2), nullable=False),
-            Column("stage", String(80), nullable=False),
-            Column("status", String(80), nullable=False),
-            Column("created_at", DateTime(timezone=True), nullable=False),
-        )
-        self.interactions = Table(
-            "interactions",
-            self.metadata,
-            Column("id", Integer, primary_key=True),
-            Column("deal_id", ForeignKey(self.deals.c.id), nullable=False),
-            Column("interaction_type", String(80), nullable=False),
-            Column("title", String(200), nullable=False),
-            Column("content", Text, nullable=False),
-            Column("timestamp", DateTime(timezone=True), nullable=False),
-            Column("memory_sync_status", String(32), nullable=False),
-        )
-        Index("ix_interactions_deal_id_id", self.interactions.c.deal_id, self.interactions.c.id)
-        self.memory_banks = Table(
-            "memory_banks",
-            self.metadata,
-            Column("deal_id", ForeignKey(self.deals.c.id), primary_key=True),
-            Column("bank_id", String(64), nullable=False, unique=True),
-        )
+        self.metadata = workspace_schema(self.schema, auth_foreign_key=bool(self.schema))
+        prefix = f"{self.schema}." if self.schema else ""
+        self.workspaces = self.metadata.tables[f"{prefix}workspaces"]
+        self.profiles = self.metadata.tables[f"{prefix}profiles"]
+        self.deals = self.metadata.tables[f"{prefix}deals"]
+        self.interactions = self.metadata.tables[f"{prefix}interactions"]
+        self.memory_banks = self.metadata.tables[f"{prefix}memory_banks"]
 
     @staticmethod
     def _enable_foreign_keys(connection, _record):
         connection.execute("PRAGMA foreign_keys = ON")
 
-    def initialize(self) -> None:
-        with self.engine.begin() as connection:
-            if self.metadata.schema:
-                connection.execute(CreateSchema(self.metadata.schema, if_not_exists=True))
-            self.metadata.create_all(connection)
+    def active_account(self, user_id: UUID) -> Account | None:
+        with self.engine.connect() as connection:
+            row = connection.execute(
+                select(
+                    self.profiles.c.id, self.profiles.c.workspace_id,
+                    self.workspaces.c.name.label("workspace_name"), self.profiles.c.email,
+                    self.profiles.c.full_name, self.profiles.c.role,
+                )
+                .join(self.workspaces, self.workspaces.c.id == self.profiles.c.workspace_id)
+                .where(self.profiles.c.id == user_id, self.profiles.c.active.is_(True))
+            ).mappings().one_or_none()
+            return Account.model_validate(row) if row is not None else None
+
+
+class WorkspaceDatabase:
+    def __init__(self, database: Database, workspace_id: UUID):
+        self.workspace_id = workspace_id
+        self.engine = database.engine
+        self.profiles = database.profiles
+        self.deals = database.deals
+        self.interactions = database.interactions
+        self.memory_banks = database.memory_banks
+
+    def _deal_query(self):
+        return (
+            select(self.deals, self.profiles.c.full_name.label("owner_name"))
+            .outerjoin(self.profiles, (
+                (self.deals.c.owner_id == self.profiles.c.id)
+                & (self.deals.c.workspace_id == self.profiles.c.workspace_id)
+            ))
+            .where(self.deals.c.workspace_id == self.workspace_id)
+        )
 
     def list_deals(self) -> list[Deal]:
         with self.engine.connect() as connection:
-            rows = connection.execute(select(self.deals).order_by(self.deals.c.id.desc()))
+            rows = connection.execute(
+                self._deal_query().order_by(self.deals.c.created_at.desc(), self.deals.c.id.desc())
+            )
             return [Deal.model_validate(row) for row in rows.mappings()]
 
-    def create_deal(self, deal: DealCreate) -> Deal:
+    def create_deal(self, deal: DealCreate) -> Deal | None:
+        now = datetime.now(UTC)
         with self.engine.begin() as connection:
+            owner_name = None
+            if deal.owner_id is not None:
+                owner_name = connection.scalar(select(self.profiles.c.full_name).where(
+                    self.profiles.c.workspace_id == self.workspace_id,
+                    self.profiles.c.id == deal.owner_id,
+                ))
+                if owner_name is None:
+                    return None
             row = connection.execute(
                 insert(self.deals)
-                .values(**deal.model_dump(), created_at=datetime.now(UTC))
+                .values(
+                    **deal.model_dump(), id=uuid4(), workspace_id=self.workspace_id,
+                    created_at=now, updated_at=now,
+                )
                 .returning(self.deals)
             ).mappings().one()
-            return Deal.model_validate(row)
+            return Deal.model_validate({**row, "owner_name": owner_name})
 
-    def get_deal(self, deal_id: int) -> Deal | None:
+    def get_deal(self, deal_id: UUID) -> Deal | None:
         with self.engine.connect() as connection:
             row = connection.execute(
-                select(self.deals).where(self.deals.c.id == deal_id)
+                self._deal_query().where(self.deals.c.id == deal_id)
             ).mappings().one_or_none()
             return Deal.model_validate(row) if row is not None else None
 
-    def list_interactions(self, deal_id: int) -> list[Interaction]:
+    def _interaction_query(self):
+        return select(self.interactions).where(
+            self.interactions.c.workspace_id == self.workspace_id
+        ).order_by(
+            self.interactions.c.legacy_id.asc().nulls_last(),
+            self.interactions.c.created_at,
+            self.interactions.c.id,
+        )
+
+    def list_interactions(self, deal_id: UUID) -> list[Interaction]:
         with self.engine.connect() as connection:
             rows = connection.execute(
-                select(self.interactions)
-                .where(self.interactions.c.deal_id == deal_id)
-                .order_by(self.interactions.c.id)
+                self._interaction_query().where(self.interactions.c.deal_id == deal_id)
             )
             return [Interaction.model_validate(row) for row in rows.mappings()]
 
+    def list_portfolio_interactions(self) -> list[Interaction]:
+        with self.engine.connect() as connection:
+            rows = connection.execute(self._interaction_query())
+            return [Interaction.model_validate(row) for row in rows.mappings()]
+
     def create_interaction(
-        self, deal_id: int, interaction: InteractionCreate, memory_sync_status: MemorySyncStatus
+        self, deal_id: UUID, interaction: InteractionCreate, memory_sync_status: MemorySyncStatus
     ) -> Interaction:
-        timestamp = interaction.date or datetime.now(UTC)
+        now = datetime.now(UTC)
+        timestamp = interaction.date or now
         with self.engine.begin() as connection:
             row = connection.execute(
                 insert(self.interactions)
                 .values(
-                    **interaction.model_dump(exclude={"date"}),
-                    deal_id=deal_id,
-                    timestamp=timestamp.astimezone(UTC),
-                    memory_sync_status=memory_sync_status,
+                    **interaction.model_dump(exclude={"date"}), id=uuid4(),
+                    workspace_id=self.workspace_id, deal_id=deal_id, created_at=now,
+                    timestamp=timestamp.astimezone(UTC), memory_sync_status=memory_sync_status,
                 )
                 .returning(self.interactions)
             ).mappings().one()
             return Interaction.model_validate(row)
 
-    def update_memory_status(self, interaction_id: int, status: MemorySyncStatus) -> Interaction:
+    def update_memory_status(self, interaction_id: UUID, status: MemorySyncStatus) -> Interaction:
         with self.engine.begin() as connection:
             row = connection.execute(
                 update(self.interactions)
-                .where(self.interactions.c.id == interaction_id)
+                .where(
+                    self.interactions.c.id == interaction_id,
+                    self.interactions.c.workspace_id == self.workspace_id,
+                )
                 .values(memory_sync_status=status)
                 .returning(self.interactions)
             ).mappings().one()
             return Interaction.model_validate(row)
 
-    def get_memory_bank(self, deal_id: int) -> str | None:
+    def get_memory_bank(self, deal_id: UUID) -> str | None:
         with self.engine.connect() as connection:
-            return connection.scalar(
-                select(self.memory_banks.c.bank_id).where(self.memory_banks.c.deal_id == deal_id)
-            )
+            return connection.scalar(select(self.memory_banks.c.bank_id).where(
+                self.memory_banks.c.deal_id == deal_id,
+                self.memory_banks.c.workspace_id == self.workspace_id,
+            ))
 
-    def ensure_memory_bank(self, deal_id: int) -> str:
+    def ensure_memory_bank(self, deal_id: UUID) -> str:
         existing = self.get_memory_bank(deal_id)
         if existing is not None:
             return existing
         bank_id = f"dealmind-{uuid4().hex}"
         try:
             with self.engine.begin() as connection:
-                connection.execute(insert(self.memory_banks).values(deal_id=deal_id, bank_id=bank_id))
+                connection.execute(insert(self.memory_banks).values(
+                    workspace_id=self.workspace_id, deal_id=deal_id, bank_id=bank_id,
+                ))
         except IntegrityError:
             # Another request may have already assigned a bank to this deal.
             existing = self.get_memory_bank(deal_id)
@@ -167,11 +191,12 @@ class Database:
             return existing
         return bank_id
 
-    def list_portfolio_interactions(self) -> list[Interaction]:
-        with self.engine.connect() as connection:
-            rows = connection.execute(select(self.interactions).order_by(self.interactions.c.id))
-            return [Interaction.model_validate(row) for row in rows.mappings()]
+
+def current_workspace(account: AccountDependency) -> UUID:
+    return account.workspace_id
 
 
-def get_database(request: Request) -> Database:
-    return request.app.state.database
+def get_database(
+    request: Request, workspace_id: Annotated[UUID, Depends(current_workspace)]
+) -> WorkspaceDatabase:
+    return WorkspaceDatabase(request.app.state.database, workspace_id)

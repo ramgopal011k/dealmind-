@@ -1,7 +1,6 @@
-from fastapi.testclient import TestClient
+from uuid import uuid4
 
-from app.main import create_app
-from conftest import DEAL_INPUT, post_deal, post_note
+from conftest import DEAL_INPUT, post_deal, post_note, workspace_client
 
 
 def test_health_and_cors(client):
@@ -18,7 +17,7 @@ def test_health_and_cors(client):
 
 
 def test_deals_and_notes_persist_across_app_startup(settings):
-    with TestClient(create_app(settings)) as client:
+    with workspace_client(settings) as client:
         assert client.get("/api/deals").json() == []
         deal = post_deal(client)
         other_deal = post_deal(client, company_name="Other customer")
@@ -28,7 +27,7 @@ def test_deals_and_notes_persist_across_app_startup(settings):
         second = post_note(client, deal["id"], "Purchase postponed until the security review.")
         post_note(client, other_deal["id"], "Separate customer record.")
 
-    with TestClient(create_app(settings)) as client:
+    with workspace_client(settings) as client:
         summaries = client.get("/api/deals").json()
         assert [item["id"] for item in summaries] == [other_deal["id"], deal["id"]]
         assert summaries[1]["interaction_count"] == 2
@@ -45,14 +44,21 @@ def test_deals_and_notes_persist_across_app_startup(settings):
 
 
 def test_missing_deals_and_invalid_inputs(client):
-    assert client.get("/api/deals/999").status_code == 404
-    assert client.get("/api/deals/999/notes").status_code == 404
-    assert client.post("/api/deals/999/notes", json={"content": "Example"}).status_code == 404
+    missing = uuid4()
+    assert client.get(f"/api/deals/{missing}").status_code == 404
+    assert client.get(f"/api/deals/{missing}/notes").status_code == 404
+    assert client.post(f"/api/deals/{missing}/notes", json={"content": "Example"}).status_code == 404
     assert client.get("/api/deals/0").status_code == 422
-    for invalid in ({"company_name": "  "}, {"deal_value": -1}, {"deal_value": "0.001"}):
+    for invalid in (
+        {"company_name": "  "}, {"deal_value": -1}, {"deal_value": "0.001"},
+        {"stage": "Evaluation"}, {"status": "Open"}, {"health_score": -1}, {"health_score": 101},
+    ):
         assert client.post("/api/deals", json={**DEAL_INPUT, **invalid}).status_code == 422
     deal_id = post_deal(client)["id"]
     assert client.post(f"/api/deals/{deal_id}/notes", json={"content": "  "}).status_code == 422
+    assert client.post(
+        f"/api/deals/{deal_id}/notes", json={"content": "Example", "type": "unsupported"}
+    ).status_code == 422
 
 
 def test_frontend_create_timeline_search_and_dashboard(client):

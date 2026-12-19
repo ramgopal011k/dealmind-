@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-from ..database import Database
+from ..database import WorkspaceDatabase
 from ..schemas.deal import Deal
 from ..schemas.interaction import Interaction
 from ..schemas.portfolio import (
@@ -143,7 +143,7 @@ def assess_deal(deal: Deal, history: list[Interaction], now: datetime) -> DealDe
 
 
 def load_portfolio(
-    database: Database, now: datetime, search: str = ""
+    database: WorkspaceDatabase, now: datetime, search: str = ""
 ) -> tuple[list[DealDetail], list[Interaction]]:
     history = database.list_portfolio_interactions()
     by_deal = defaultdict(list)
@@ -152,12 +152,12 @@ def load_portfolio(
     deals = [
         assess_deal(deal, by_deal[deal.id], now)
         for deal in database.list_deals()
-        if search in deal.company_name.casefold()
+        if search in deal.company_name.casefold() or search in (deal.owner_name or "").casefold()
     ]
     return deals, history
 
 
-def build_dashboard(database: Database) -> Dashboard:
+def build_dashboard(database: WorkspaceDatabase) -> Dashboard:
     now = datetime.now(UTC)
     deals, history = load_portfolio(database, now)
     deals.sort(key=lambda deal: (deal.last_interaction_at or deal.created_at, deal.id), reverse=True)
@@ -209,7 +209,7 @@ def recent_interactions(
     ]
 
 
-def build_intelligence(database: Database) -> Intelligence:
+def build_intelligence(database: WorkspaceDatabase) -> Intelligence:
     deals, history = load_portfolio(database, datetime.now(UTC))
     sync_counts = Counter(record.memory_sync_status for record in history)
     return Intelligence(

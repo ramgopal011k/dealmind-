@@ -61,7 +61,7 @@ class ProviderOutput(BaseModel):
 class Evidence(ProviderOutput):
     model_config = ConfigDict(frozen=True)
 
-    interaction_id: int
+    interaction_id: str
     quote: str
 
 
@@ -90,7 +90,7 @@ Output = TypeVar("Output", bound=ProviderOutput)
 def verify_evidence(
     evidence: list[Evidence], history: list[Interaction]
 ) -> dict[Evidence, InteractionReference]:
-    records = {record.id: record for record in history}
+    records = {str(record.id): record for record in history}
     references = {}
     for citation in evidence:
         record = records.get(citation.interaction_id)
@@ -120,7 +120,7 @@ def unique_references(verified: dict[Evidence, InteractionReference]) -> list[In
     by_interaction = {}
     for reference in verified.values():
         by_interaction.setdefault(reference.interaction_id, reference)
-    return [by_interaction[interaction_id] for interaction_id in sorted(by_interaction)]
+    return sorted(by_interaction.values(), key=lambda reference: (reference.date, reference.interaction_id))
 
 
 def retry_delay(error: RateLimitError) -> float | None:
@@ -155,7 +155,7 @@ class LLMService:
         if self.client is None:
             raise AIUnavailable("Groq is not configured")
         context = {
-            "deal": deal.model_dump(mode="json"),
+            "deal": deal.model_dump(mode="json", exclude={"owner_id", "owner_name"}),
             "interactions": [
                 record.model_dump(
                     mode="json", include={"id", "interaction_type", "title", "content", "timestamp"}
