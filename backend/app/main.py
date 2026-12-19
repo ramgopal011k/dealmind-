@@ -27,6 +27,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         database = Database(settings)
         try:
             app.state.database = database
+            app.state.allow_self_signup = settings.allow_self_signup
             app.state.token_verifier = (
                 TokenVerifier(str(settings.supabase_url)) if settings.supabase_url else None
             )
@@ -60,6 +61,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if request.url.path.startswith("/api/") and request.url.path != "/api/health":
             response.headers["Cache-Control"] = "private, no-store"
         return response
+
+    @api.get("/api/auth/config", tags=["account"])
+    def auth_config() -> dict[str, bool]:
+        return {"self_signup": settings.allow_self_signup}
 
     @api.get("/api/me", tags=["account"])
     def me(account: AccountDependency) -> Account:

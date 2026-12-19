@@ -8,7 +8,10 @@ from fastapi.testclient import TestClient
 from jwt import PyJWKClient, encode
 from jwt.algorithms import ECAlgorithm
 
+from app.config import Settings
+from app.database import Database
 from app.main import create_app
+from sqlalchemy import select
 from conftest import DEAL_INPUT, TEST_WORKSPACE, add_workspace
 
 
@@ -114,3 +117,123 @@ def test_cors_allows_authorization_from_configured_origins(signed_client):
     assert "DELETE" in response.headers["access-control-allow-methods"]
     assert "authorization" in response.headers["access-control-allow-headers"].lower()
     assert client.options("/api/deals", headers={**headers, "Origin": "https://other.example.invalid"}).status_code == 400
+
+
+@pytest.fixture
+def signup_client(settings, monkeypatch):
+    secret = ec.generate_private_key(ec.SECP256R1())
+    public = json.loads(ECAlgorithm.to_jwk(secret.public_key()))
+    public.update({"kid": "test-es256", "use": "sig", "alg": "ES256"})
+
+    def fetch_keys(client):
+        jwks = {"keys": [public]}
+        client.jwk_set_cache.put(jwks)
+        return jwks
+
+    monkeypatch.setattr(PyJWKClient, "fetch_data", fetch_keys)
+    configured = settings.model_copy(update={
+        "supabase_url": "https://project.example.invalid",
+        "allow_self_signup": True,
+    })
+    now = datetime.now(UTC)
+
+    def signed(user, **overrides):
+        claims = {
+            "sub": str(user), "aud": "authenticated", "iss": ISSUER, "role": "authenticated",
+            "iat": now, "exp": now + timedelta(minutes=10),
+        }
+        return {"Authorization": f"Bearer {encode({**claims, **overrides}, secret, algorithm='ES256', headers={'kid': 'test-es256'})}"}
+
+    with TestClient(create_app(configured)) as client:
+        yield client, signed
+
+
+def test_auth_config_endpoint_reflects_self_signup_flag(signed_client, signup_client):
+    invite_only, *_ = signed_client
+    public_signup, _ = signup_client
+    assert invite_only.get("/api/auth/config").json() == {"self_signup": False}
+    assert public_signup.get("/api/auth/config").json() == {"self_signup": True}
+
+
+def test_self_signup_provisions_isolated_owner_workspaces(signup_client):
+    client, signed = signup_client
+    alice, bob = uuid4(), uuid4()
+    alice_headers = signed(
+        alice,
+        email="alice@example.invalid",
+        user_metadata={
+            "full_name": "Alice Smith",
+            "company_name": "Alice Corp",
+            "workspace_id": str(TEST_WORKSPACE),
+            "role": "member",
+            "active": False,
+        },
+    )
+    bob_headers = signed(
+        bob,
+        email="bob@example.invalid",
+        user_metadata={"full_name": "Bob Jones"},
+    )
+
+    alice_me = client.get("/api/me", headers=alice_headers)
+    alice_me_again = client.get("/api/me", headers=alice_headers)
+    bob_me = client.get("/api/me", headers=bob_headers)
+
+    assert alice_me.status_code == alice_me_again.status_code == bob_me.status_code == 200
+    assert alice_me.json() == alice_me_again.json()
+    assert alice_me.json()["workspace_id"] != str(TEST_WORKSPACE)
+    assert alice_me.json()["workspace_id"] != bob_me.json()["workspace_id"]
+    assert alice_me.json()["workspace_name"] == "Alice Corp"
+    assert alice_me.json()["full_name"] == "Alice Smith"
+    assert alice_me.json()["role"] == "owner"
+    assert bob_me.json()["workspace_name"] == "Bob Jones's workspace"
+    assert bob_me.json()["role"] == "owner"
+
+    alice_deal = client.post("/api/deals", headers=alice_headers, json=DEAL_INPUT)
+    assert alice_deal.status_code == 201
+    assert client.get("/api/deals", headers=bob_headers).json() == []
+    assert client.get(f"/api/deals/{alice_deal.json()['id']}", headers=bob_headers).status_code == 404
+
+    with client.app.state.database.engine.connect() as connection:
+        workspace_ids = connection.scalars(select(client.app.state.database.workspaces.c.id)).all()
+    assert len(workspace_ids) == 3  # TEST_WORKSPACE + Alice + Bob
+
+
+def test_self_signup_blocks_inactive_profile_and_missing_email(signup_client):
+    client, signed = signup_client
+    inactive_id = uuid4()
+    now = datetime.now(UTC)
+    with client.app.state.database.engine.begin() as connection:
+        connection.execute(client.app.state.database.profiles.insert().values(
+            id=inactive_id,
+            workspace_id=TEST_WORKSPACE,
+            email="inactive@example.invalid",
+            full_name="Inactive user",
+            role="member",
+            active=False,
+            created_at=now,
+        ))
+    assert client.get("/api/me", headers=signed(inactive_id, email="inactive@example.invalid")).status_code == 403
+    assert client.get("/api/me", headers=signed(uuid4())).status_code == 403
+
+
+def test_supabase_db_schema_validation_and_database_wiring():
+    cfg = Settings(_env_file=None, supabase_db_schema="dealmind_accounts")
+    assert cfg.supabase_db_schema == "dealmind_accounts"
+
+    for invalid in ("auth", "pg_catalog", "information_schema", "dealmind; DROP TABLE deals", "DealMind"):
+        with pytest.raises(ValueError, match="SUPABASE_DB_SCHEMA"):
+            Settings(_env_file=None, supabase_db_schema=invalid)
+
+    pg_settings = Settings(
+        _env_file=None,
+        supabase_db_url="postgresql://user:pass@localhost:5432/postgres",
+        supabase_db_schema="dealmind_accounts",
+    )
+    database = Database(pg_settings)
+    try:
+        assert database.schema == "dealmind_accounts"
+        assert database.workspaces.schema == "dealmind_accounts"
+        assert database.profiles.schema == "dealmind_accounts"
+    finally:
+        database.engine.dispose()

@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 from pydantic import HttpUrl, SecretStr, field_validator
@@ -5,6 +6,17 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
+SCHEMA_NAME_RE = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+RESERVED_SCHEMAS = {
+    "auth",
+    "extensions",
+    "graphql",
+    "graphql_public",
+    "information_schema",
+    "realtime",
+    "storage",
+    "vault",
+}
 
 
 class Settings(BaseSettings):
@@ -17,12 +29,28 @@ class Settings(BaseSettings):
         "http://localhost:5173,http://127.0.0.1:5173"
     )
     supabase_db_url: SecretStr | None = None
+    supabase_db_schema: str = "dealmind"
     supabase_url: HttpUrl | None = None
+    allow_self_signup: bool = False
     sqlite_path: Path = Path("dealmind.sqlite3")
     groq_api_key: SecretStr | None = None
     groq_model: str = "openai/gpt-oss-20b"
     hindsight_api_url: HttpUrl = HttpUrl("https://api.hindsight.ai")
     hindsight_api_key: SecretStr | None = None
+
+    @field_validator("supabase_db_schema")
+    @classmethod
+    def validate_db_schema(cls, value: str) -> str:
+        schema = value.strip()
+        if (
+            not SCHEMA_NAME_RE.match(schema)
+            or schema.startswith("pg_")
+            or schema in RESERVED_SCHEMAS
+        ):
+            raise ValueError(
+                "SUPABASE_DB_SCHEMA must be a safe, non-system lowercase PostgreSQL identifier"
+            )
+        return schema
 
     @field_validator("supabase_url")
     @classmethod

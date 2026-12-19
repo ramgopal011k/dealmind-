@@ -110,7 +110,8 @@ export default function App() {
         <Routes>
           <Route path="demo" element={<DemoWorkspace />}>{workspaceRoutes()}</Route>
           <Route element={<AccountRoutes />}>
-            <Route path="login" element={<Login />} />
+            <Route path="login" element={<Login key="signin" initialMode="signin" />} />
+            <Route path="signup" element={<Login key="signup" initialMode="signup" />} />
             <Route path="reset-password" element={<ResetPassword />} />
             <Route element={<PrivateWorkspace />}>{workspaceRoutes()}</Route>
           </Route>

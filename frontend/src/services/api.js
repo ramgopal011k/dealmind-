@@ -45,6 +45,58 @@ export function subscribeSession(onSession) {
   }
 }
 
+export async function getAuthConfig() {
+  const fallback = import.meta.env.VITE_ALLOW_SELF_SIGNUP === 'true'
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 5000)
+  try {
+    const res = await fetch(`${API_BASE}/api/auth/config`, {
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+      signal: ctrl.signal,
+    })
+    if (!res.ok) return { self_signup: fallback }
+    const data = await res.json()
+    return { self_signup: Boolean(data?.self_signup) }
+  } catch {
+    return { self_signup: fallback }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export async function signUp({ email, password, fullName, companyName }) {
+  const redirectTo = `${window.location.origin}/login`
+  const { data, error } = await authClient().signUp({
+    email,
+    password,
+    options: {
+      emailRedirectTo: redirectTo,
+      data: {
+        full_name: fullName.trim(),
+        ...(companyName.trim() ? { company_name: companyName.trim() } : {}),
+      },
+    },
+  })
+  if (error) {
+    if (error.status === 429) throw new ApiError(messages[429], 429)
+    if (error.code === 'weak_password') throw new ApiError('Choose a stronger password (at least 12 characters).', error.status)
+    throw new ApiError('Unable to create account. Check your details and try again.', error.status)
+  }
+  return { hasSession: Boolean(data?.session) }
+}
+
+export async function requestPasswordReset(email) {
+  const redirectTo = `${window.location.origin}/reset-password`
+  const { error } = await authClient().resetPasswordForEmail(email, { redirectTo })
+  if (error && error.status === 429) {
+    throw new ApiError(messages[429], 429)
+  }
+  if (error) {
+    throw new ApiError('Unable to request a password reset right now. Please try again later.', error.status)
+  }
+}
+
 export async function signIn(email, password) {
   const { error } = await authClient().signInWithPassword({ email, password })
   if (error) {

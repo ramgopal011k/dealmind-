@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from threading import Lock
 from time import monotonic
 from typing import Annotated
@@ -15,6 +16,21 @@ ALGORITHMS = {"ES256", "RS256"}
 bearer = HTTPBearer(auto_error=False)
 
 
+def _clean_text(value: object, limit: int) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = " ".join(value.split())
+    return cleaned[:limit] if cleaned else None
+
+
+@dataclass(frozen=True)
+class VerifiedUser:
+    id: UUID
+    email: str | None = None
+    full_name: str | None = None
+    company_name: str | None = None
+
+
 class TokenVerifier:
     def __init__(self, project_url: str):
         self.issuer = f"{project_url.rstrip('/')}/auth/v1"
@@ -22,7 +38,7 @@ class TokenVerifier:
         self._refresh_after = 0.0
         self._lock = Lock()
 
-    def subject(self, token: str) -> UUID:
+    def verify(self, token: str) -> VerifiedUser:
         if len(token) > 16_384:
             raise InvalidTokenError
         header = get_unverified_header(token)
@@ -45,7 +61,18 @@ class TokenVerifier:
         )
         if claims.get("role") != "authenticated" or claims.get("is_anonymous", False) is not False:
             raise InvalidTokenError
-        return UUID(claims["sub"])
+        metadata = claims.get("user_metadata") if isinstance(claims.get("user_metadata"), dict) else {}
+        return VerifiedUser(
+            id=UUID(claims["sub"]),
+            email=_clean_text(claims.get("email"), 320),
+            # Cosmetic defaults only when creating a fresh personal workspace;
+            # workspace_id, role, and active status are never read from claims.
+            full_name=_clean_text(metadata.get("full_name") or metadata.get("name"), 200),
+            company_name=_clean_text(metadata.get("company_name") or metadata.get("company"), 200),
+        )
+
+    def subject(self, token: str) -> UUID:
+        return self.verify(token).id
 
 
 def current_account(
@@ -59,12 +86,19 @@ def current_account(
     if credential is None or verifier is None:
         raise unauthenticated
     try:
-        user_id = verifier.subject(credential.credentials)
+        user = verifier.verify(credential.credentials)
     except PyJWKClientConnectionError:
         raise HTTPException(status_code=503, detail="Sign-in is temporarily unavailable") from None
     except (PyJWTError, ValueError, TypeError, AttributeError):
         raise unauthenticated from None
-    account = request.app.state.database.active_account(user_id)
+    database = request.app.state.database
+    account = database.active_account(user.id)
+    if account is None and request.app.state.allow_self_signup:
+        if not user.email or "@" not in user.email:
+            raise HTTPException(
+                status_code=403, detail="A valid email address is required to create a workspace"
+            )
+        account = database.provision_account(user)
     if account is None:
         raise HTTPException(status_code=403, detail="Your workspace access is not active")
     return account

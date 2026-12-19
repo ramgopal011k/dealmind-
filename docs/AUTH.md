@@ -29,6 +29,24 @@ Each new email gets an Auth user, its own workspace and profile, and independent
 
 The script generates one-time password setup links and stores them in the ignored `scripts/account-links.csv`. It does not send email or create passwords. Share each account's link privately with its intended recipient; opening it lets them choose their own password. Keep the link file on a trusted machine and remove it once the links have been handed off. Use `python -m scripts.seed_users --refresh-links` to replace the links for the listed accounts. Supabase's built-in email service has delivery restrictions, so this workflow hands off the generated links directly. [Supabase recovery link API](https://supabase.com/docs/reference/javascript/auth-admin-generatelink) · [Email delivery restrictions](https://supabase.com/docs/guides/auth/auth-smtp)
 
+## Self-service signup (separate schema)
+
+To let anyone create an account from `/login` (or `/signup`) and receive their own private workspace without modifying existing legacy tables in the `dealmind` schema:
+
+1. In Supabase Authentication settings, keep the **Email** provider, **Allow new users to sign up**, and **Confirm email** enabled. Keep **Anonymous sign-ins** disabled.
+2. In Authentication URL Configuration, allow both `<SITE_URL>/login` and `<SITE_URL>/reset-password` as redirect URLs.
+3. Set backend environment variables:
+   - `SUPABASE_DB_SCHEMA=dealmind_accounts` (any safe lowercase PostgreSQL identifier; leaves the legacy `dealmind` schema untouched)
+   - `ALLOW_SELF_SIGNUP=true`
+4. Run the Alembic migration against that separate schema from `backend/`:
+
+   ```powershell
+   $env:SUPABASE_DB_SCHEMA = 'dealmind_accounts'
+   python -m alembic upgrade head
+   ```
+
+5. The frontend reads `GET /api/auth/config` (`{"self_signup": true|false}`) to show or hide the **Create account** flow. On a newly confirmed user's first authenticated API call, the backend atomically creates a fresh workspace and assigns that user `role = "owner"`. Any `workspace_id`, `role`, or `active` claims in `user_metadata` are ignored, and previously deactivated profiles remain blocked with `403`.
+
 ## Local tests
 
 From `backend/` run `python -m pytest -q` for signed-token, CORS, and isolation checks. From the repository root run `python -m pytest scripts/tests -q` for the onboarding rerun checks using mocked Supabase Auth and temporary SQLite. To test the dashboard without a Supabase project, start the frontend and open `/demo`.

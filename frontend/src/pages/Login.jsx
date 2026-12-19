@@ -1,12 +1,22 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ArrowRight, LockKeyhole } from 'lucide-react'
 import { Link, Navigate, useLocation } from 'react-router-dom'
-import { authConfigured, getAccount, signIn, signOut, updatePassword } from '../services/api'
+import {
+  authConfigured,
+  getAccount,
+  getAuthConfig,
+  requestPasswordReset,
+  signIn,
+  signOut,
+  signUp,
+  updatePassword,
+} from '../services/api'
 import { useSession } from '../lib/useConnection'
 
 const focus = 'focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#c6bdff]'
 const inputClass = `min-h-11 w-full rounded-md border border-[#696d82] bg-[#12141a] px-3 text-[#f3f2fb] ${focus}`
 const submitClass = `flex min-h-11 w-full items-center justify-center gap-2 rounded-md bg-[#c6bdff] px-4 font-semibold text-[#1b1035] hover:bg-[#d7d0ff] disabled:opacity-70 ${focus}`
+const linkButtonClass = `inline-flex min-h-11 items-center rounded text-sm font-medium text-[#d1c8ff] underline underline-offset-4 hover:text-[#e6e1ff] ${focus}`
 
 export function AuthFrame({ title, description, children }) {
   return (
@@ -21,7 +31,7 @@ export function AuthFrame({ title, description, children }) {
         <div className="mt-8 max-w-lg pb-2 lg:mt-0 lg:pb-16">
           <p className="text-sm font-medium text-[#c6bdff]">Sales Intelligence</p>
           <p className="mt-2 text-2xl font-semibold tracking-tight lg:text-5xl">Prepare for your next customer conversation.</p>
-          <p className="mt-3 max-w-sm text-sm leading-relaxed text-[#d5d1e5] lg:text-base">Review your deals, customer notes, and meeting briefings in your company workspace.</p>
+          <p className="mt-3 max-w-sm text-sm leading-relaxed text-[#d5d1e5] lg:text-base">Review your deals, customer notes, and meeting briefings in your own private workspace.</p>
         </div>
       </section>
       <section className="flex items-center justify-center px-6 py-10 sm:px-10 lg:py-16">
@@ -38,47 +48,219 @@ export function AuthFrame({ title, description, children }) {
   )
 }
 
-export default function Login() {
+export default function Login({ initialMode = 'signin' }) {
   const { ready, session } = useSession()
   const { state } = useLocation()
+  const [mode, setMode] = useState(initialMode)
+  const [selfSignup, setSelfSignup] = useState(import.meta.env.VITE_ALLOW_SELF_SIGNUP === 'true')
+  const [configLoaded, setConfigLoaded] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const from = typeof state?.from === 'string' && /^\/(?!\/)/.test(state.from) ? state.from : '/'
+
+  useEffect(() => {
+    let active = true
+    getAuthConfig().then((config) => {
+      if (!active) return
+      setSelfSignup(config.self_signup)
+      setConfigLoaded(true)
+    })
+    return () => {
+      active = false
+    }
+  }, [])
 
   if (ready && session) return <Navigate to={from} replace />
 
-  const submit = async (event) => {
+  const switchMode = (next) => {
+    setMode(next)
+    setError('')
+    setNotice('')
+  }
+
+  const submitSignIn = async (event) => {
     event.preventDefault()
-    const credentials = new FormData(event.currentTarget)
+    const form = new FormData(event.currentTarget)
     setBusy(true)
     setError('')
+    setNotice('')
     try {
-      await signIn(String(credentials.get('email')).trim(), String(credentials.get('password')))
-    } catch (error) {
-      setError(error.message)
+      await signIn(String(form.get('email')).trim(), String(form.get('password')))
+    } catch (err) {
+      setError(err.message)
     } finally {
       setBusy(false)
     }
   }
 
+  const submitSignUp = async (event) => {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    const password = String(form.get('password'))
+    if (password !== String(form.get('confirm'))) {
+      setError('The two passwords must match.')
+      return
+    }
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const { hasSession } = await signUp({
+        email: String(form.get('email')).trim(),
+        password,
+        fullName: String(form.get('full_name') || '').trim(),
+        companyName: String(form.get('company_name') || '').trim(),
+      })
+      if (!hasSession) {
+        setNotice('Check your email to confirm your account, then sign in to open your private workspace.')
+        setMode('signin')
+      }
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const submitReset = async (event) => {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      await requestPasswordReset(String(form.get('email')).trim())
+      setNotice('If an account exists for that email, a password reset link has been sent.')
+      setMode('signin')
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const isSignUp = mode === 'signup' && selfSignup
+  const isReset = mode === 'reset'
+  const signupBlocked = mode === 'signup' && configLoaded && !selfSignup
+
+  const title = isSignUp ? 'Create account' : isReset ? 'Reset password' : 'Sign in'
+  const description = isSignUp
+    ? 'Create a DealMind account to get your own private workspace.'
+    : isReset
+      ? 'Enter your email and we will send you a password reset link.'
+      : 'Use the email and password for your DealMind account.'
+
   return (
-    <AuthFrame title="Sign in" description="Use the email and password for your DealMind account.">
-      <form className="mt-7 space-y-4" onSubmit={submit}>
-        <label className="block space-y-1.5">
-          <span className="text-sm font-medium">Work email</span>
-          <input className={inputClass} name="email" type="email" autoComplete="username" required />
-        </label>
-        <label className="block space-y-1.5">
-          <span className="text-sm font-medium">Password</span>
-          <input className={inputClass} name="password" type="password" autoComplete="current-password" required />
-        </label>
-        {(error || !authConfigured) && (
-          <p role="alert" className="text-sm text-[#ffb9c2]">{error || 'Workspace sign-in is not configured yet.'}</p>
-        )}
-        <button className={submitClass} type="submit" disabled={!ready || busy || !authConfigured}>
-          {busy ? 'Signing in…' : 'Sign in'} <ArrowRight className="size-4" aria-hidden="true" />
-        </button>
-      </form>
+    <AuthFrame title={title} description={description}>
+      {selfSignup && !isReset && (
+        <div className="mt-5 grid grid-cols-2 rounded-md border border-[#3c3756] bg-[#12141a] p-1" role="tablist" aria-label="Account access">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!isSignUp}
+            onClick={() => switchMode('signin')}
+            className={`min-h-10 rounded px-3 text-sm font-medium transition-colors ${focus} ${!isSignUp ? 'bg-[#2a2544] text-[#f3f2fb]' : 'text-[#b7b8c9] hover:text-[#f3f2fb]'}`}
+          >
+            Sign in
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={isSignUp}
+            onClick={() => switchMode('signup')}
+            className={`min-h-10 rounded px-3 text-sm font-medium transition-colors ${focus} ${isSignUp ? 'bg-[#2a2544] text-[#f3f2fb]' : 'text-[#b7b8c9] hover:text-[#f3f2fb]'}`}
+          >
+            Create account
+          </button>
+        </div>
+      )}
+
+      {notice && (
+        <p role="status" className="mt-5 rounded-md border border-[#3f594d] bg-[#10211a] px-3 py-2.5 text-sm text-[#c8f5df]">
+          {notice}
+        </p>
+      )}
+
+      {signupBlocked && (
+        <p role="alert" className="mt-5 text-sm text-[#ffb9c2]">
+          Public account creation is disabled for this workspace. Sign in with an existing account.
+        </p>
+      )}
+
+      {isSignUp ? (
+        <form className="mt-6 space-y-4" onSubmit={submitSignUp}>
+          <label className="block space-y-1.5">
+            <span className="text-sm font-medium">Full name</span>
+            <input className={inputClass} name="full_name" type="text" autoComplete="name" maxLength={200} required />
+          </label>
+          <label className="block space-y-1.5">
+            <span className="text-sm font-medium">Workspace or company name <span className="font-normal text-[#9da0b3]">(optional)</span></span>
+            <input className={inputClass} name="company_name" type="text" autoComplete="organization" maxLength={200} />
+          </label>
+          <label className="block space-y-1.5">
+            <span className="text-sm font-medium">Work email</span>
+            <input className={inputClass} name="email" type="email" autoComplete="username" required />
+          </label>
+          <label className="block space-y-1.5">
+            <span className="text-sm font-medium">Password</span>
+            <input className={inputClass} name="password" type="password" autoComplete="new-password" minLength={12} required />
+          </label>
+          <label className="block space-y-1.5">
+            <span className="text-sm font-medium">Confirm password</span>
+            <input className={inputClass} name="confirm" type="password" autoComplete="new-password" minLength={12} required />
+          </label>
+          {(error || !authConfigured) && (
+            <p role="alert" className="text-sm text-[#ffb9c2]">{error || 'Workspace sign-in is not configured yet.'}</p>
+          )}
+          <button className={submitClass} type="submit" disabled={!ready || busy || !authConfigured}>
+            {busy ? 'Creating account…' : 'Create account'} <ArrowRight className="size-4" aria-hidden="true" />
+          </button>
+        </form>
+      ) : isReset ? (
+        <form className="mt-6 space-y-4" onSubmit={submitReset}>
+          <label className="block space-y-1.5">
+            <span className="text-sm font-medium">Work email</span>
+            <input className={inputClass} name="email" type="email" autoComplete="username" required />
+          </label>
+          {(error || !authConfigured) && (
+            <p role="alert" className="text-sm text-[#ffb9c2]">{error || 'Workspace sign-in is not configured yet.'}</p>
+          )}
+          <button className={submitClass} type="submit" disabled={!ready || busy || !authConfigured}>
+            {busy ? 'Sending link…' : 'Send reset link'} <ArrowRight className="size-4" aria-hidden="true" />
+          </button>
+          <button type="button" onClick={() => switchMode('signin')} className={linkButtonClass}>
+            Back to sign in
+          </button>
+        </form>
+      ) : (
+        <form className="mt-6 space-y-4" onSubmit={submitSignIn}>
+          <label className="block space-y-1.5">
+            <span className="text-sm font-medium">Work email</span>
+            <input className={inputClass} name="email" type="email" autoComplete="username" required />
+          </label>
+          <label className="block space-y-1.5">
+            <span className="text-sm font-medium">Password</span>
+            <input className={inputClass} name="password" type="password" autoComplete="current-password" required />
+          </label>
+          {(error || !authConfigured) && (
+            <p role="alert" className="text-sm text-[#ffb9c2]">{error || 'Workspace sign-in is not configured yet.'}</p>
+          )}
+          <button className={submitClass} type="submit" disabled={!ready || busy || !authConfigured}>
+            {busy ? 'Signing in…' : 'Sign in'} <ArrowRight className="size-4" aria-hidden="true" />
+          </button>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <button type="button" onClick={() => switchMode('reset')} className={linkButtonClass}>
+              Forgot password?
+            </button>
+            {selfSignup && (
+              <button type="button" onClick={() => switchMode('signup')} className={linkButtonClass}>
+                Create account
+              </button>
+            )}
+          </div>
+        </form>
+      )}
     </AuthFrame>
   )
 }
@@ -117,7 +299,7 @@ export function ResetPassword() {
   return (
     <AuthFrame title="Set your password" description="Choose a password for your DealMind workspace.">
       {!ready && <p role="status" className="mt-5">Checking your setup link…</p>}
-      {ready && !valid && <p role="alert" className="mt-5 text-[#ffb9c2]">This setup link has expired or is incomplete. Ask your workspace owner for a new link.</p>}
+      {ready && !valid && <p role="alert" className="mt-5 text-[#ffb9c2]">This setup link has expired or is incomplete. Request a new link from the sign-in page or ask your workspace owner.</p>}
       {valid && (
         <form className="mt-7 space-y-4" onSubmit={submit}>
           <label className="block space-y-1.5">

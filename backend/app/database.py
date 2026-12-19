@@ -7,7 +7,7 @@ from sqlalchemy import create_engine, event, insert, select, update
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import IntegrityError
 
-from .auth import AccountDependency
+from .auth import AccountDependency, VerifiedUser
 from .config import BACKEND_DIR, Settings
 from .schema_v2 import workspace_schema
 from .schemas.account import Account
@@ -25,7 +25,7 @@ class Database:
             url = url.set(drivername="postgresql+psycopg").update_query_dict(
                 {"sslmode": url.query.get("sslmode", "require")}
             )
-            self.schema = "dealmind"
+            self.schema = settings.supabase_db_schema
             self.engine = create_engine(url, pool_pre_ping=True, hide_parameters=True)
         else:
             path = BACKEND_DIR / settings.sqlite_path
@@ -59,6 +59,49 @@ class Database:
                 .where(self.profiles.c.id == user_id, self.profiles.c.active.is_(True))
             ).mappings().one_or_none()
             return Account.model_validate(row) if row is not None else None
+
+    def provision_account(self, user: VerifiedUser) -> Account | None:
+        if not user.email or "@" not in user.email:
+            return None
+        email = user.email.strip()[:320]
+        full_name = (user.full_name or email.split("@", 1)[0]).strip()[:200] or "DealMind user"
+        workspace_name = (user.company_name or f"{full_name}'s workspace").strip()[:200]
+
+        with self.engine.connect() as connection:
+            existing = connection.execute(
+                select(self.profiles.c.id, self.profiles.c.active)
+                .where(self.profiles.c.id == user.id)
+            ).mappings().one_or_none()
+            if existing is not None:
+                return self.active_account(user.id) if existing["active"] else None
+
+        now = datetime.now(UTC)
+        workspace_id = uuid4()
+        try:
+            with self.engine.begin() as connection:
+                connection.execute(insert(self.workspaces).values(
+                    id=workspace_id, name=workspace_name, created_at=now,
+                ))
+                connection.execute(insert(self.profiles).values(
+                    id=user.id,
+                    workspace_id=workspace_id,
+                    email=email,
+                    full_name=full_name,
+                    role="owner",
+                    active=True,
+                    created_at=now,
+                ))
+        except IntegrityError:
+            # Another request may have provisioned this user concurrently.
+            return self.active_account(user.id)
+        return Account(
+            id=user.id,
+            workspace_id=workspace_id,
+            workspace_name=workspace_name,
+            email=email,
+            full_name=full_name,
+            role="owner",
+        )
 
 
 class WorkspaceDatabase:
