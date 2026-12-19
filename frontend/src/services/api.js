@@ -320,10 +320,21 @@ export function workspaceApi(userId) {
         totalDeals: Number(first(metricsRaw, 'totalDeals', 'total_deals', 'total') ?? deals.length),
         pipelineValue: Number(first(metricsRaw, 'pipelineValue', 'pipeline_value', 'pipeline') ?? 0),
         atRiskDeals: Number(first(metricsRaw, 'atRiskDeals', 'at_risk_deals', 'at_risk') ?? 0),
+        valueAtRisk:
+          first(metricsRaw, 'valueAtRisk', 'value_at_risk') !== undefined
+            ? Number(first(metricsRaw, 'valueAtRisk', 'value_at_risk'))
+            : null,
         recentActivity: Number(first(metricsRaw, 'recentActivity', 'recent_activity', 'activity') ?? 0),
         wonValue: Number(first(metricsRaw, 'wonValue', 'won_value') ?? 0),
       },
       deals,
+      priorityDeals:
+        'priorityDeals' in data || 'priority_deals' in data
+          ? arr(data, 'priorityDeals', 'priority_deals').map((d) => ({
+              ...normalizeDeal(d),
+              reasons: Array.isArray(d?.reasons) ? d.reasons : [],
+            }))
+          : null,
       interactions: arr(data, 'interactions', 'recentInteractions', 'recent_interactions').map(
         normalizeInteraction,
       ),
@@ -388,11 +399,20 @@ export function workspaceApi(userId) {
 
   async function getIntelligence() {
     const data = await call('/api/intelligence')
+    const syncRaw = first(data, 'memorySync', 'memory_sync')
     return {
       deals: arr(data, 'deals').map(normalizeDeal),
       concerns: arr(data, 'concerns').map(normalizeConcern),
       objections: arr(data, 'objections').map(normalizeObjection),
       interactions: arr(data, 'interactions').map(normalizeInteraction),
+      memorySync: syncRaw
+        ? {
+            synced: Number(syncRaw.synced ?? 0),
+            pending: Number(syncRaw.pending ?? 0),
+            failed: Number(syncRaw.failed ?? 0),
+            notConfigured: Number(first(syncRaw, 'notConfigured', 'not_configured') ?? 0),
+          }
+        : null,
     }
   }
 

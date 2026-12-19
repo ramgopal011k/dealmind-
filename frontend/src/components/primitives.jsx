@@ -5,11 +5,11 @@ import { cx, initials } from '../lib/format'
 /* ------------------------------------------------------------------ badge */
 
 const TONES = {
-  neutral: 'bg-[#15181c] text-ink-2 border-line-2',
-  brand: 'bg-[#1b1a33] text-brand-2 border-[#33306b]',
-  good: 'bg-[#0f2419] text-[#6ee7b7] border-[#1d4536]',
-  warn: 'bg-[#251d0f] text-[#f7c46c] border-[#4a3a17]',
-  bad: 'bg-[#2a1417] text-[#fb9aa6] border-[#4d2229]',
+  neutral: 'bg-raised text-ink-2 border-line-2',
+  brand: 'bg-brand-soft text-brand-2 border-brand-border',
+  good: 'bg-good-soft text-good-ink border-good-border',
+  warn: 'bg-warn-soft text-warn-ink border-warn-border',
+  bad: 'bg-bad-soft text-bad-ink border-bad-border',
 }
 
 export function Badge({ tone = 'neutral', children, dot = false, className = '' }) {
@@ -23,7 +23,7 @@ export function Badge({ tone = 'neutral', children, dot = false, className = '' 
   return (
     <span
       className={cx(
-        'inline-flex items-center gap-1.5 rounded-md border px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap',
+        'inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[12px] font-medium whitespace-nowrap',
         TONES[tone] ?? TONES.neutral,
         className,
       )}
@@ -36,14 +36,14 @@ export function Badge({ tone = 'neutral', children, dot = false, className = '' 
 
 /* ----------------------------------------------------------------- avatar */
 
-export function Avatar({ name = '', size = 26, className = '' }) {
+export function Avatar({ name = '', size = 30, className = '' }) {
   return (
     <span
       className={cx(
-        'inline-flex shrink-0 items-center justify-center rounded-full border border-line-2 bg-[#1a1d22] font-medium text-ink-2',
+        'inline-flex shrink-0 items-center justify-center rounded-full border border-line-2 bg-raised font-semibold text-ink-2',
         className,
       )}
-      style={{ width: size, height: size, fontSize: size * 0.36 }}
+      style={{ width: size, height: size, fontSize: Math.max(12, Math.round(size * 0.36)) }}
       aria-hidden="true"
     >
       {initials(name)}
@@ -57,19 +57,19 @@ export function Spinner({ className = '' }) {
   return <Loader2 className={cx('size-4 animate-spin', className)} aria-hidden="true" />
 }
 
-export function Skeleton({ className = '' }) {
-  return <div className={cx('skeleton', className)} aria-hidden="true" />
+export function Skeleton({ className = '', style }) {
+  return <div className={cx('skeleton', className)} style={style} aria-hidden="true" />
 }
 
 export function SkeletonRows({ rows = 4, className = '' }) {
   return (
-    <div className={cx('space-y-2.5', className)} aria-hidden="true">
+    <div className={cx('space-y-3', className)} aria-hidden="true">
       {Array.from({ length: rows }).map((_, i) => (
         <div key={i} className="flex items-center gap-3">
-          <Skeleton className="size-8 rounded-lg" />
-          <div className="flex-1 space-y-1.5">
-            <Skeleton className="h-2.5" style={{ width: `${55 + ((i * 13) % 30)}%` }} />
-            <Skeleton className="h-2 w-1/4" />
+          <Skeleton className="size-9 rounded-lg" />
+          <div className="flex-1 space-y-2">
+            <Skeleton className="h-3" style={{ width: `${55 + ((i * 13) % 30)}%` }} />
+            <Skeleton className="h-2.5 w-1/4" />
           </div>
         </div>
       ))}
@@ -79,28 +79,28 @@ export function SkeletonRows({ rows = 4, className = '' }) {
 
 export function EmptyState({ icon: Icon = Info, title, description, action, className = '' }) {
   return (
-    <div className={cx('flex flex-col items-center justify-center px-6 py-10 text-center', className)}>
-      <div className="mb-3 flex size-9 items-center justify-center rounded-lg border border-line bg-[#14171b]">
-        <Icon className="size-4 text-ink-3" />
+    <div className={cx('flex flex-col items-center justify-center px-6 py-12 text-center', className)}>
+      <div className="mb-3.5 flex size-11 items-center justify-center rounded-xl border border-line bg-raised">
+        <Icon className="size-5 text-ink-3" />
       </div>
-      <p className="text-[13px] font-medium text-ink">{title}</p>
-      {description && <p className="mt-1 max-w-sm text-[12px] leading-relaxed text-ink-3">{description}</p>}
-      {action && <div className="mt-4">{action}</div>}
+      <p className="font-display text-[15px] font-semibold text-ink">{title}</p>
+      {description && <p className="mt-1.5 max-w-sm text-[13.5px] leading-relaxed text-ink-3">{description}</p>}
+      {action && <div className="mt-5">{action}</div>}
     </div>
   )
 }
 
 export function ErrorState({ title = 'Something went wrong', message, onRetry, className = '' }) {
   return (
-    <div className={cx('flex flex-col items-center justify-center px-6 py-10 text-center', className)}>
-      <div className="mb-3 flex size-9 items-center justify-center rounded-lg border border-[#4d2229] bg-[#2a1417]">
-        <AlertTriangle className="size-4 text-[#fb9aa6]" />
+    <div className={cx('flex flex-col items-center justify-center px-6 py-12 text-center', className)}>
+      <div className="mb-3.5 flex size-11 items-center justify-center rounded-xl border border-bad-border bg-bad-soft">
+        <AlertTriangle className="size-5 text-bad-ink" />
       </div>
-      <p className="text-[13px] font-medium text-ink">{title}</p>
-      {message && <p className="mt-1 max-w-sm text-[12px] leading-relaxed text-ink-3">{message}</p>}
+      <p className="font-display text-[15px] font-semibold text-ink">{title}</p>
+      {message && <p className="mt-1.5 max-w-sm text-[13.5px] leading-relaxed text-ink-3">{message}</p>}
       {onRetry && (
-        <button type="button" onClick={onRetry} className="btn btn-ghost mt-4">
-          <RotateCw className="size-3.5" />
+        <button type="button" onClick={onRetry} className="btn btn-ghost mt-5">
+          <RotateCw className="size-4" />
           Try again
         </button>
       )}
@@ -142,40 +142,40 @@ export function ToastProvider({ children }) {
   return (
     <ToastContext.Provider value={{ push, dismiss }}>
       {children}
-      <div className="pointer-events-none fixed right-4 bottom-4 z-[80] flex w-[calc(100%-2rem)] max-w-sm flex-col gap-2">
+      <div className="pointer-events-none fixed right-4 bottom-4 z-[80] flex w-[calc(100%-2rem)] max-w-sm flex-col gap-2.5">
         {toasts.map((t) => (
           <div
             key={t.id}
             role="status"
-            className="animate-fade-up pointer-events-auto flex items-start gap-2.5 rounded-lg border border-line-2 bg-[#15181c] px-3 py-2.5 shadow-[0_20px_50px_-20px_rgba(0,0,0,0.9)]"
+            className="popover animate-fade-up pointer-events-auto flex items-start gap-3 px-4 py-3"
           >
             <span
               className={cx(
-                'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full',
-                t.tone === 'error' && 'bg-[#2a1417] text-[#fb9aa6]',
-                t.tone === 'success' && 'bg-[#0f2419] text-[#6ee7b7]',
-                t.tone === 'info' && 'bg-[#1b1a33] text-brand-2',
+                'mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full',
+                t.tone === 'error' && 'bg-bad-soft text-bad-ink',
+                t.tone === 'success' && 'bg-good-soft text-good-ink',
+                t.tone === 'info' && 'bg-brand-soft text-brand-2',
               )}
             >
               {t.tone === 'error' ? (
-                <AlertTriangle className="size-3" />
+                <AlertTriangle className="size-3.5" />
               ) : t.tone === 'success' ? (
-                <Check className="size-3" />
+                <Check className="size-3.5" />
               ) : (
-                <Info className="size-3" />
+                <Info className="size-3.5" />
               )}
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-[12.5px] font-medium text-ink">{t.title}</p>
-              {t.description && <p className="mt-0.5 text-[11.5px] leading-snug text-ink-3">{t.description}</p>}
+              <p className="text-[13.5px] font-semibold text-ink">{t.title}</p>
+              {t.description && <p className="mt-0.5 text-[12.5px] leading-snug text-ink-2">{t.description}</p>}
             </div>
             <button
               type="button"
               onClick={() => dismiss(t.id)}
-              className="text-ink-3 transition-colors hover:text-ink"
+              className="rounded p-0.5 text-ink-3 transition-colors hover:bg-hover hover:text-ink"
               aria-label="Dismiss notification"
             >
-              <X className="size-3.5" />
+              <X className="size-4" />
             </button>
           </div>
         ))}
@@ -237,35 +237,36 @@ export function Modal({ open, onClose, title, description, children, footer, siz
 
   return (
     <div className="fixed inset-0 z-[70] flex items-start justify-center overflow-y-auto p-4 sm:items-center sm:p-6">
-      <div className="animate-fade-in fixed inset-0 bg-black/65 backdrop-blur-[2px]" onClick={onClose} />
+      <div
+        className="animate-fade-in fixed inset-0 backdrop-blur-[3px]"
+        style={{ backgroundColor: 'var(--dm-scrim)' }}
+        onClick={onClose}
+      />
       <div
         ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className={cx(
-          'animate-fade-up relative z-10 my-auto w-full rounded-xl border border-line-2 bg-[#101215] shadow-[0_40px_120px_-40px_rgba(0,0,0,1)]',
-          width,
-        )}
+        className={cx('popover animate-fade-up relative z-10 my-auto w-full rounded-2xl', width)}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-line px-5 py-4">
+        <div className="flex items-start justify-between gap-4 border-b border-line px-6 py-4">
           <div>
-            <h2 id={titleId} className="text-[14px] font-semibold tracking-[-0.01em] text-ink">
+            <h2 id={titleId} className="font-display text-[17px] font-semibold tracking-[-0.015em] text-ink">
               {title}
             </h2>
-            {description && <p className="mt-0.5 text-[12px] text-ink-3">{description}</p>}
+            {description && <p className="mt-1 text-[13.5px] text-ink-3">{description}</p>}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="-mr-1 rounded-md p-1 text-ink-3 transition-colors hover:bg-[#1b1f24] hover:text-ink"
+            className="-mr-1 rounded-lg p-1.5 text-ink-3 transition-colors hover:bg-hover hover:text-ink"
             aria-label="Close dialog"
           >
-            <X className="size-4" />
+            <X className="size-4.5" />
           </button>
         </div>
-        <div className="px-5 py-4">{children}</div>
-        {footer && <div className="flex items-center justify-end gap-2 border-t border-line px-5 py-3.5">{footer}</div>}
+        <div className="px-6 py-5">{children}</div>
+        {footer && <div className="flex items-center justify-end gap-2.5 border-t border-line px-6 py-4">{footer}</div>}
       </div>
     </div>
   )
@@ -273,12 +274,15 @@ export function Modal({ open, onClose, title, description, children, footer, siz
 
 /* ----------------------------------------------------------------- layout */
 
-export function SectionCard({ title, action, children, className = '', bodyClassName = '' }) {
+export function SectionCard({ title, subtitle, action, children, className = '', bodyClassName = '' }) {
   return (
     <section className={cx('card flex flex-col overflow-hidden', className)}>
       {(title || action) && (
-        <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
-          <h2 className="text-[12.5px] font-semibold tracking-[-0.005em] text-ink">{title}</h2>
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+          <div className="min-w-0">
+            <h2 className="font-display text-[15px] font-semibold tracking-[-0.012em] text-ink">{title}</h2>
+            {subtitle && <p className="mt-0.5 text-[12.5px] text-ink-3">{subtitle}</p>}
+          </div>
           {action}
         </header>
       )}
@@ -290,11 +294,11 @@ export function SectionCard({ title, action, children, className = '', bodyClass
 export function Field({ label, hint, children, htmlFor }) {
   return (
     <div className="space-y-1.5">
-      <label htmlFor={htmlFor} className="block text-[12px] font-medium text-ink-2">
+      <label htmlFor={htmlFor} className="block text-[13.5px] font-medium text-ink-2">
         {label}
       </label>
       {children}
-      {hint && <p className="text-[11px] leading-snug text-ink-3">{hint}</p>}
+      {hint && <p className="text-[12px] leading-snug text-ink-3">{hint}</p>}
     </div>
   )
 }

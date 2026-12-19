@@ -21,16 +21,16 @@ const RISK = {
 
 const SEV_DOT = {
   critical: 'bg-bad',
-  high: 'bg-[#fb9aa6]',
+  high: 'bg-bad',
   medium: 'bg-warn',
   low: 'bg-ink-3',
 }
 
 const STEPS = [
-  'Reading interactions…',
+  'Reading recorded interactions…',
   'Linking concerns and objections…',
   'Checking what changed recently…',
-  'Drafting recommendations…',
+  'Drafting recommendations with citations…',
 ]
 
 function Generating({ count }) {
@@ -42,29 +42,29 @@ function Generating({ count }) {
   }, [])
 
   return (
-    <div className="px-4 py-5">
-      <div className="flex items-center gap-2 text-[11.5px] text-brand-2">
-        <Sparkles className="size-3.5 animate-pulse" />
-        <span className="font-medium">{STEPS[step]}</span>
+    <div className="px-5 py-6">
+      <div className="flex items-center gap-2.5 text-[13.5px] text-brand-2">
+        <Sparkles className="size-4 animate-pulse" />
+        <span className="font-semibold">{STEPS[step]}</span>
       </div>
-      <p className="mt-1 text-[10.5px] text-ink-3">
+      <p className="mt-1 text-[12.5px] text-ink-3">
         Grounding on {count} recorded interaction{count === 1 ? '' : 's'}
       </p>
-      <div className="mt-4 space-y-2.5">
-        <Skeleton className="h-3 w-[88%]" />
-        <Skeleton className="h-3 w-[72%]" />
-        <Skeleton className="h-3 w-[80%]" />
+      <div className="mt-5 space-y-2.5">
+        <Skeleton className="h-3.5 w-[88%]" />
+        <Skeleton className="h-3.5 w-[72%]" />
+        <Skeleton className="h-3.5 w-[80%]" />
       </div>
-      <div className="mt-5 grid gap-3 sm:grid-cols-2">
+      <div className="mt-5 grid gap-4 sm:grid-cols-2">
         <div className="space-y-2">
-          <Skeleton className="h-2.5 w-24" />
-          <Skeleton className="h-9" />
-          <Skeleton className="h-9" />
+          <Skeleton className="h-3 w-28" />
+          <Skeleton className="h-11" />
+          <Skeleton className="h-11" />
         </div>
         <div className="space-y-2">
-          <Skeleton className="h-2.5 w-24" />
-          <Skeleton className="h-9" />
-          <Skeleton className="h-9" />
+          <Skeleton className="h-3 w-28" />
+          <Skeleton className="h-11" />
+          <Skeleton className="h-11" />
         </div>
       </div>
     </div>
@@ -73,11 +73,11 @@ function Generating({ count }) {
 
 function SectionLabel({ icon: Icon, children, count }) {
   return (
-    <div className="mb-2 flex items-center gap-1.5">
-      {Icon && <Icon className="size-3 text-ink-3" />}
+    <div className="mb-2.5 flex items-center gap-2">
+      {Icon && <Icon className="size-3.5 text-ink-3" />}
       <h3 className="eyebrow">{children}</h3>
       {typeof count === 'number' && (
-        <span className="rounded border border-line bg-[#14171b] px-1 py-px font-mono text-[9px] text-ink-3">
+        <span className="num rounded border border-line bg-raised px-1.5 py-0.5 text-[11.5px] text-ink-3">
           {count}
         </span>
       )}
@@ -91,23 +91,24 @@ export default function BriefingPanel({ deal, briefing, status, error, onGenerat
   const hasBriefing = status === 'success' && briefing
 
   return (
-    <section className="card relative overflow-hidden" aria-label="AI meeting briefing">
+    <section className="card relative overflow-hidden" aria-label="Meeting Briefing">
       <div
-        className="pointer-events-none absolute -top-28 right-0 size-72 rounded-full bg-[#7b77ff]/8 blur-3xl"
+        className="pointer-events-none absolute -top-28 right-0 size-72 rounded-full blur-3xl"
+        style={{ backgroundColor: 'var(--dm-brand-glow)' }}
         aria-hidden="true"
       />
 
-      <header className="relative flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
-        <div className="flex items-center gap-2.5">
-          <span className="flex size-7 items-center justify-center rounded-md border border-[#34317a] bg-[#17162b]">
-            <Sparkles className="size-3.5 text-brand-2" />
+      <header className="relative flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+        <div className="flex items-center gap-3">
+          <span className="flex size-8 items-center justify-center rounded-lg border border-brand-border bg-brand-soft">
+            <Sparkles className="size-4 text-brand-2" />
           </span>
           <div>
-            <h2 className="text-[12.5px] font-semibold text-ink">AI meeting briefing</h2>
-            <p className="text-[10.5px] text-ink-3">
+            <h2 className="font-display text-[15px] font-semibold text-ink">Meeting Briefing</h2>
+            <p className="text-[12.5px] text-ink-3">
               {hasBriefing
                 ? `Generated ${formatDate(briefing.generatedAt)}, ${formatTime(briefing.generatedAt)} · ${deal.interactions?.length ?? 0} interactions`
-                : 'Grounded in this deal’s recorded memory'}
+                : 'Grounded in this deal’s recorded interactions'}
             </p>
           </div>
         </div>
@@ -118,8 +119,8 @@ export default function BriefingPanel({ deal, briefing, status, error, onGenerat
             </Badge>
           )}
           {hasBriefing && (
-            <button type="button" onClick={onGenerate} disabled={loading} className="btn btn-ghost h-7 px-2 text-[11px]">
-              <RefreshCw className={cx('size-3', loading && 'animate-spin')} />
+            <button type="button" onClick={onGenerate} disabled={loading} className="btn btn-ghost h-8 px-2.5 text-[12.5px]">
+              <RefreshCw className={cx('size-3.5', loading && 'animate-spin')} />
               Regenerate
             </button>
           )}
@@ -135,36 +136,36 @@ export default function BriefingPanel({ deal, briefing, status, error, onGenerat
       ) : loading ? (
         <Generating count={deal.interactions?.length ?? 0} />
       ) : !hasBriefing ? (
-        <div className="relative px-5 py-9 text-center">
-          <span className="mx-auto flex size-10 items-center justify-center rounded-lg border border-[#34317a] bg-[#17162b]">
-            <Sparkles className="size-4.5 text-brand-2" />
+        <div className="relative px-6 py-10 text-center">
+          <span className="mx-auto flex size-12 items-center justify-center rounded-xl border border-brand-border bg-brand-soft">
+            <Sparkles className="size-5 text-brand-2" />
           </span>
-          <h3 className="mt-3 text-[15px] font-semibold tracking-[-0.015em] text-ink">
-            Prepare me for tomorrow’s meeting
+          <h3 className="mt-4 font-display text-[18px] font-semibold tracking-[-0.02em] text-ink">
+            Prepare for your next meeting
           </h3>
-          <p className="mx-auto mt-1.5 max-w-md text-[12px] leading-relaxed text-ink-3">
-            DealMind reads every recorded interaction on {deal.company} — concerns, postponements and open
-            objections — and writes a briefing with supporting evidence.
+          <p className="mx-auto mt-2 max-w-md text-[13.5px] leading-relaxed text-ink-2">
+            DealMind reads every recorded interaction on {deal.company} — concerns, postponements, and open
+            objections — and builds a Meeting Briefing backed by clickable citations.
           </p>
-          <div className="mt-4 flex items-center justify-center gap-2">
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
             <button type="button" onClick={onGenerate} className="btn btn-primary">
-              <Sparkles className="size-3.5" />
+              <Sparkles className="size-4" />
               Generate briefing
             </button>
             <button type="button" onClick={() => onAsk?.('What should I discuss in the next meeting?')} className="btn btn-ghost">
               Ask instead
-              <ArrowRight className="size-3.5" />
+              <ArrowRight className="size-4" />
             </button>
           </div>
-          <p className="mt-3 text-[10.5px] text-ink-3">
+          <p className="mt-4 text-[12.5px] text-ink-3">
             {deal.interactions?.length ?? 0} interactions · {deal.concerns?.length ?? 0} concerns ·{' '}
-            {deal.objections?.filter((o) => o.status === 'open').length ?? 0} open objections in memory
+            {deal.objections?.filter((o) => o.status === 'open').length ?? 0} open objections
           </p>
         </div>
       ) : (
-        <div className="relative space-y-4 px-4 py-4">
+        <div className="relative space-y-5 px-5 py-5">
           {briefing.headline && (
-            <p className="rounded-md border border-[#2b2a52] bg-[#12111f] px-3 py-2 text-[12.5px] leading-relaxed font-medium text-[#d6d4ff]">
+            <p className="rounded-xl border border-brand-border bg-brand-soft px-4 py-3 text-[14px] leading-relaxed font-medium text-ink">
               {briefing.headline}
             </p>
           )}
@@ -172,27 +173,27 @@ export default function BriefingPanel({ deal, briefing, status, error, onGenerat
           {briefing.customerOverview && (
             <div>
               <SectionLabel icon={FileText}>Customer overview</SectionLabel>
-              <p className="text-[12px] leading-[1.7] text-ink-2">{briefing.customerOverview}</p>
+              <p className="text-[13.5px] leading-[1.7] text-ink-2">{briefing.customerOverview}</p>
             </div>
           )}
 
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid gap-5 md:grid-cols-2">
             <div>
               <SectionLabel icon={AlertTriangle} count={briefing.previousConcerns?.length}>
                 Previous concerns
               </SectionLabel>
               {briefing.previousConcerns?.length ? (
-                <ul className="space-y-2">
+                <ul className="space-y-2.5">
                   {briefing.previousConcerns.map((c, i) => (
-                    <li key={`${c.label}-${i}`} className="rounded-md border border-line bg-[#0d0f12] px-2.5 py-2">
-                      <div className="flex items-start gap-1.5">
+                    <li key={`${c.label}-${i}`} className="rounded-lg border border-line bg-inset px-3.5 py-2.5">
+                      <div className="flex items-start gap-2">
                         <span
-                          className={cx('mt-1.5 size-1.5 shrink-0 rounded-full', SEV_DOT[(c.severity || '').toLowerCase()] ?? 'bg-ink-3')}
+                          className={cx('mt-2 size-1.5 shrink-0 rounded-full', SEV_DOT[(c.severity || '').toLowerCase()] ?? 'bg-ink-3')}
                         />
                         <div className="min-w-0">
-                          <p className="text-[11.5px] font-medium text-ink">{c.label}</p>
-                          {c.detail && <p className="mt-0.5 text-[11px] leading-relaxed text-ink-3">{c.detail}</p>}
-                          <div className="mt-1 flex flex-wrap items-center gap-1">
+                          <p className="text-[13.5px] font-semibold text-ink">{c.label}</p>
+                          {c.detail && <p className="mt-0.5 text-[13px] leading-relaxed text-ink-2">{c.detail}</p>}
+                          <div className="mt-2 flex flex-wrap items-center gap-1.5">
                             {(c.sourceInteractionIds ?? []).map((id) => (
                               <CiteChip key={id} id={id} onClick={onCite} />
                             ))}
@@ -204,7 +205,7 @@ export default function BriefingPanel({ deal, briefing, status, error, onGenerat
                   ))}
                 </ul>
               ) : (
-                <p className="text-[11.5px] text-ink-3">No concerns have been extracted yet.</p>
+                <p className="text-[13px] text-ink-3">No concerns have been extracted yet.</p>
               )}
             </div>
 
@@ -213,37 +214,37 @@ export default function BriefingPanel({ deal, briefing, status, error, onGenerat
                 Recent developments
               </SectionLabel>
               {briefing.recentDevelopments?.length ? (
-                <ul className="space-y-2">
+                <ul className="space-y-2.5">
                   {briefing.recentDevelopments.map((d, i) => (
-                    <li key={i} className="flex gap-2 text-[11.5px] leading-relaxed text-ink-2">
-                      <span className="mt-1.5 size-1 shrink-0 rounded-full bg-ink-3" />
+                    <li key={i} className="flex gap-2.5 text-[13.5px] leading-relaxed text-ink-2">
+                      <span className="mt-2 size-1.5 shrink-0 rounded-full bg-brand" />
                       <span>{d}</span>
                     </li>
                   ))}
                 </ul>
               ) : (
-                <p className="text-[11.5px] text-ink-3">No recent interactions to summarise.</p>
+                <p className="text-[13px] text-ink-3">No recent interactions to summarize.</p>
               )}
             </div>
           </div>
 
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid gap-5 md:grid-cols-2">
             <div>
               <SectionLabel icon={AlertTriangle} count={briefing.unresolvedObjections?.length}>
                 Unresolved objections
               </SectionLabel>
               {briefing.unresolvedObjections?.length ? (
-                <ul className="space-y-1.5">
+                <ul className="space-y-2">
                   {briefing.unresolvedObjections.map((o, i) => (
                     <li
                       key={`${o.label}-${i}`}
-                      className="rounded-md border border-[#3a2026] bg-[#17100f] px-2.5 py-2"
+                      className="rounded-lg border border-bad-border bg-bad-soft px-3.5 py-2.5"
                     >
-                      <div className="flex items-start gap-1.5">
-                        <CircleDot className="mt-0.5 size-3 shrink-0 text-[#fb9aa6]" />
+                      <div className="flex items-start gap-2">
+                        <CircleDot className="mt-0.5 size-3.5 shrink-0 text-bad-ink" />
                         <div className="min-w-0">
-                          <p className="text-[11.5px] leading-snug text-ink">{o.label}</p>
-                          <div className="mt-1 flex flex-wrap gap-1">
+                          <p className="text-[13.5px] leading-snug text-ink">{o.label}</p>
+                          <div className="mt-2 flex flex-wrap gap-1.5">
                             {(o.sourceInteractionIds ?? []).map((id) => (
                               <CiteChip key={id} id={id} onClick={onCite} />
                             ))}
@@ -254,8 +255,8 @@ export default function BriefingPanel({ deal, briefing, status, error, onGenerat
                   ))}
                 </ul>
               ) : (
-                <p className="flex items-center gap-1.5 text-[11.5px] text-[#6ee7b7]">
-                  <Check className="size-3" /> No open objections on record.
+                <p className="flex items-center gap-1.5 text-[13px] text-good-ink">
+                  <Check className="size-4" /> No open objections on record.
                 </p>
               )}
             </div>
@@ -265,18 +266,18 @@ export default function BriefingPanel({ deal, briefing, status, error, onGenerat
                 Recommendations
               </SectionLabel>
               {briefing.recommendations?.length ? (
-                <ol className="space-y-2">
+                <ol className="space-y-2.5">
                   {briefing.recommendations.map((r, i) => (
-                    <li key={i} className="flex gap-2">
-                      <span className="num mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border border-[#34317a] bg-[#17162b] text-[9px] font-semibold text-brand-2">
+                    <li key={i} className="flex gap-2.5">
+                      <span className="num mt-0.5 flex size-5.5 shrink-0 items-center justify-center rounded-md border border-brand-border bg-brand-soft text-[11.5px] font-semibold text-brand-2">
                         {i + 1}
                       </span>
-                      <p className="text-[11.5px] leading-relaxed text-ink-2">{r}</p>
+                      <p className="text-[13.5px] leading-relaxed text-ink-2">{r}</p>
                     </li>
                   ))}
                 </ol>
               ) : (
-                <p className="text-[11.5px] text-ink-3">No recommendations available.</p>
+                <p className="text-[13px] text-ink-3">No recommendations available.</p>
               )}
             </div>
           </div>
@@ -284,16 +285,16 @@ export default function BriefingPanel({ deal, briefing, status, error, onGenerat
           {briefing.suggestedQuestions?.length > 0 && (
             <div>
               <SectionLabel>Suggested questions</SectionLabel>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap gap-2">
                 {briefing.suggestedQuestions.map((q) => (
                   <button
                     key={q}
                     type="button"
                     onClick={() => onAsk?.(q)}
-                    className="group inline-flex items-center gap-1 rounded-full border border-line bg-[#0f1216] px-2.5 py-1 text-[11px] text-ink-2 transition-colors hover:border-[#34317a] hover:bg-[#15142a] hover:text-brand-2"
+                    className="group inline-flex items-center gap-1.5 rounded-full border border-line-2 bg-inset px-3 py-1.5 text-[12.5px] text-ink-2 transition-colors hover:border-brand-border hover:bg-brand-soft hover:text-brand-2"
                   >
                     {q}
-                    <ArrowRight className="size-2.5 opacity-0 transition-opacity group-hover:opacity-100" />
+                    <ArrowRight className="size-3 opacity-0 transition-opacity group-hover:opacity-100" />
                   </button>
                 ))}
               </div>
@@ -301,16 +302,16 @@ export default function BriefingPanel({ deal, briefing, status, error, onGenerat
           )}
 
           {briefing.references?.length > 0 && (
-            <div className="border-t border-line pt-3">
-              <SectionLabel icon={FileText}>Supporting interactions</SectionLabel>
-              <ul className="space-y-1.5">
+            <div className="border-t border-line pt-4">
+              <SectionLabel icon={FileText}>Supporting citations</SectionLabel>
+              <ul className="space-y-2">
                 {briefing.references.map((ref, i) => (
-                  <li key={`${ref.interactionId}-${i}`} className="flex items-start gap-2">
+                  <li key={`${ref.interactionId}-${i}`} className="flex items-start gap-2.5">
                     <CiteChip id={ref.interactionId} onClick={onCite} />
                     <div className="min-w-0 flex-1">
-                      <p className="line-clamp-2 text-[11px] leading-relaxed text-ink-3">{ref.quote}</p>
+                      <p className="line-clamp-2 text-[13px] leading-relaxed text-ink-2">{ref.quote}</p>
                       {ref.date && (
-                        <p className="mt-0.5 text-[9.5px] text-ink-3">
+                        <p className="mt-0.5 text-[12px] text-ink-3">
                           {interactionLabel(ref.type || '')} · {formatDate(ref.date)}
                         </p>
                       )}

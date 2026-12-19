@@ -610,15 +610,29 @@ export const demo = {
     const interactions = [...db.interactions].sort(byDateDesc)
 
     const weekAgo = Date.now() - 7 * 864e5
+    const atRiskList = deals.filter((d) => d.status === 'At Risk')
+    const priorityDeals = [...deals]
+      .filter((d) => ['At Risk', 'Stalled'].includes(d.status))
+      .sort((a, b) => (b.openObjections ?? 0) - (a.openObjections ?? 0) || b.value - a.value)
+      .slice(0, 8)
+      .map((d) => ({
+        ...d,
+        reasons: db.objections
+          .filter((o) => o.dealId === d.id && o.status === 'open')
+          .slice(0, 2)
+          .map((o) => o.label),
+      }))
     return {
       metrics: {
         totalDeals: deals.length,
         pipelineValue: openDeals.reduce((sum, d) => sum + d.value, 0),
-        atRiskDeals: deals.filter((d) => d.status === 'At Risk').length,
+        atRiskDeals: atRiskList.length,
+        valueAtRisk: atRiskList.reduce((sum, d) => sum + d.value, 0),
         recentActivity: interactions.filter((i) => new Date(i.date).getTime() >= weekAgo).length,
         wonValue: deals.filter((d) => d.stage === 'Closed Won').reduce((s, d) => s + d.value, 0),
       },
       deals: deals.sort((a, b) => new Date(b.lastInteractionAt) - new Date(a.lastInteractionAt)),
+      priorityDeals,
       interactions: interactions.slice(0, 6).map((i) => ({
         ...i,
         company: deals.find((d) => d.id === i.dealId)?.company ?? 'Unknown',
@@ -733,11 +747,23 @@ export const demo = {
     await delay(240)
     const db = load()
     const deals = db.deals.map((d) => dealWithMeta(d, db))
+    const interactions = [...db.interactions].sort(byDateDesc)
+    const memorySync = interactions.reduce(
+      (acc, i) => {
+        if (i.memoryStatus === 'pending') acc.pending += 1
+        else if (i.memoryStatus === 'failed') acc.failed += 1
+        else if (i.memoryStatus === 'not_configured') acc.notConfigured += 1
+        else acc.synced += 1
+        return acc
+      },
+      { synced: 0, pending: 0, failed: 0, notConfigured: 0 },
+    )
     return {
       deals,
       concerns: db.concerns,
       objections: db.objections,
-      interactions: [...db.interactions].sort(byDateDesc),
+      interactions,
+      memorySync,
     }
   },
 }

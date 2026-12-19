@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'rea
 import Shell from './components/Shell'
 import { ToastProvider } from './components/primitives'
 import { SessionContext, WorkspaceContext, useSession } from './lib/useConnection'
+import { ThemeProvider } from './lib/useTheme'
 import { useAsync } from './lib/useAsync'
 import { API_BASE, getAccount, signOut, subscribeSession, workspaceApi } from './services/api'
 import { demo } from './services/demo'
@@ -78,7 +79,7 @@ function PrivateWorkspace() {
             signOut().catch((error) => setSignOutError(error.message))
           }}>Sign out</button>
         </div>
-        {signOutError && <p role="alert" className="mt-3 text-sm text-[#ffb9c2]">{signOutError}</p>}
+        {signOutError && <p role="alert" className="mt-3 text-sm text-bad-ink">{signOutError}</p>}
       </AuthFrame>
     )
   }
@@ -105,18 +106,20 @@ function workspaceRoutes() {
 
 export default function App() {
   return (
-    <BrowserRouter>
-      <ToastProvider>
-        <Routes>
-          <Route path="demo" element={<DemoWorkspace />}>{workspaceRoutes()}</Route>
-          <Route element={<AccountRoutes />}>
-            <Route path="login" element={<Login key="signin" initialMode="signin" />} />
-            <Route path="signup" element={<Login key="signup" initialMode="signup" />} />
-            <Route path="reset-password" element={<ResetPassword />} />
-            <Route element={<PrivateWorkspace />}>{workspaceRoutes()}</Route>
-          </Route>
-        </Routes>
-      </ToastProvider>
-    </BrowserRouter>
+    <ThemeProvider>
+      <BrowserRouter>
+        <ToastProvider>
+          <Routes>
+            <Route path="demo" element={<DemoWorkspace />}>{workspaceRoutes()}</Route>
+            <Route element={<AccountRoutes />}>
+              <Route path="login" element={<Login key="signin" initialMode="signin" />} />
+              <Route path="signup" element={<Login key="signup" initialMode="signup" />} />
+              <Route path="reset-password" element={<ResetPassword />} />
+              <Route element={<PrivateWorkspace />}>{workspaceRoutes()}</Route>
+            </Route>
+          </Routes>
+        </ToastProvider>
+      </BrowserRouter>
+    </ThemeProvider>
   )
 }

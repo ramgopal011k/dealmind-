@@ -29,32 +29,33 @@ import {
 } from '../lib/format'
 import { Badge, EmptyState, ErrorState, Skeleton } from '../components/primitives'
 import { CiteChip } from '../components/Cite'
+import { HealthRingGauge } from '../components/Charts'
 import BriefingPanel from '../components/Briefing'
 import Timeline from '../components/Timeline'
 import AskPanel from '../components/AskPanel'
 
 const SEV_DOT = {
   critical: 'bg-bad',
-  high: 'bg-[#fb9aa6]',
+  high: 'bg-bad',
   medium: 'bg-warn',
   low: 'bg-ink-3',
 }
 
 function HeaderSkeleton() {
   return (
-    <div className="card p-5">
-      <div className="flex items-start gap-3">
-        <Skeleton className="size-11 rounded-lg" />
-        <div className="flex-1 space-y-2">
-          <Skeleton className="h-5 w-52" />
-          <Skeleton className="h-3 w-72" />
+    <div className="card p-6">
+      <div className="flex items-start gap-4">
+        <Skeleton className="size-12 rounded-xl" />
+        <div className="flex-1 space-y-2.5">
+          <Skeleton className="h-6 w-56" />
+          <Skeleton className="h-3.5 w-80" />
         </div>
-        <Skeleton className="h-8 w-28" />
+        <Skeleton className="h-10 w-32" />
       </div>
-      <Skeleton className="mt-4 h-3 w-full max-w-2xl" />
-      <div className="mt-5 grid grid-cols-2 gap-3 border-t border-line pt-4 sm:grid-cols-5">
+      <Skeleton className="mt-5 h-3.5 w-full max-w-2xl" />
+      <div className="mt-5 grid grid-cols-2 gap-4 border-t border-line pt-4 sm:grid-cols-5">
         {Array.from({ length: 5 }).map((_, i) => (
-          <Skeleton key={i} className="h-9" />
+          <Skeleton key={i} className="h-12" />
         ))}
       </div>
     </div>
@@ -67,13 +68,13 @@ function Stat({ label, value, hint, tone = 'neutral' }) {
       <p className="eyebrow">{label}</p>
       <p
         className={cx(
-          'num mt-1 truncate text-[15px] font-semibold',
-          tone === 'bad' ? 'text-[#fb9aa6]' : tone === 'good' ? 'text-[#6ee7b7]' : 'text-ink',
+          'num mt-1.5 truncate text-[18px] leading-tight font-semibold',
+          tone === 'bad' ? 'text-bad-ink' : tone === 'good' ? 'text-good-ink' : 'text-ink',
         )}
       >
         {value}
       </p>
-      {hint && <p className="mt-0.5 truncate text-[10px] text-ink-3">{hint}</p>}
+      {hint && <p className="mt-0.5 truncate text-[12px] text-ink-3">{hint}</p>}
     </div>
   )
 }
@@ -82,11 +83,11 @@ function ConcernsCard({ concerns, onCite }) {
   const open = concerns.filter((c) => c.status === 'open').length
   return (
     <section className="card flex flex-col overflow-hidden">
-      <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
+      <header className="flex items-center justify-between gap-2 border-b border-line px-5 py-3.5">
         <div className="flex items-center gap-2">
-          <ShieldAlert className="size-3.5 text-[#fb9aa6]" />
-          <h2 className="text-[12.5px] font-semibold text-ink">Customer concerns</h2>
-          <span className="rounded border border-line bg-[#14171b] px-1.5 py-px font-mono text-[10px] text-ink-3">
+          <ShieldAlert className="size-4 text-bad-ink" />
+          <h2 className="font-display text-[15px] font-semibold text-ink">Concerns</h2>
+          <span className="num rounded-md border border-line bg-raised px-2 py-0.5 text-[11.5px] text-ink-3">
             {open} open
           </span>
         </div>
@@ -95,24 +96,24 @@ function ConcernsCard({ concerns, onCite }) {
         <EmptyState
           icon={ShieldAlert}
           title="No concerns extracted"
-          description="Concerns appear here once interactions mention risks, blockers or compliance requirements."
+          description="Concerns appear here once interactions mention risks, blockers, or compliance requirements."
         />
       ) : (
-        <ul className="divide-y divide-line/70">
+        <ul className="divide-y divide-line/75">
           {concerns.map((c) => (
-            <li key={c.id} className="px-4 py-2.5">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex min-w-0 items-start gap-2">
-                  <span className={cx('mt-1.5 size-1.5 shrink-0 rounded-full', SEV_DOT[c.severity] ?? 'bg-ink-3')} />
+            <li key={c.id} className="px-5 py-3.5">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex min-w-0 items-start gap-2.5">
+                  <span className={cx('mt-2 size-2 shrink-0 rounded-full', SEV_DOT[c.severity] ?? 'bg-ink-3')} />
                   <div className="min-w-0">
-                    <p className="text-[12px] font-medium text-ink">{c.label}</p>
-                    {c.detail && <p className="mt-0.5 text-[11px] leading-relaxed text-ink-3">{c.detail}</p>}
+                    <p className="text-[13.5px] font-semibold text-ink">{c.label}</p>
+                    {c.detail && <p className="mt-1 text-[13px] leading-relaxed text-ink-2">{c.detail}</p>}
                   </div>
                 </div>
                 <Badge tone={severityTone(c.severity)}>{c.severity}</Badge>
               </div>
-              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 pl-3.5">
-                {c.raisedAt && <span className="text-[9.5px] text-ink-3">raised {formatDate(c.raisedAt)}</span>}
+              <div className="mt-2 flex flex-wrap items-center gap-2 pl-4.5">
+                {c.raisedAt && <span className="text-[12px] text-ink-3">raised {formatDate(c.raisedAt)}</span>}
                 {(c.sourceInteractionIds ?? []).map((id) => (
                   <CiteChip key={id} id={id} onClick={onCite} />
                 ))}
@@ -131,11 +132,11 @@ function ObjectionsCard({ objections, onCite }) {
   const open = objections.filter((o) => o.status === 'open').length
   return (
     <section className="card flex flex-col overflow-hidden">
-      <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
+      <header className="flex items-center justify-between gap-2 border-b border-line px-5 py-3.5">
         <div className="flex items-center gap-2">
-          <CircleAlert className="size-3.5 text-[#f7c46c]" />
-          <h2 className="text-[12.5px] font-semibold text-ink">Objections</h2>
-          <span className="rounded border border-line bg-[#14171b] px-1.5 py-px font-mono text-[10px] text-ink-3">
+          <CircleAlert className="size-4 text-warn-ink" />
+          <h2 className="font-display text-[15px] font-semibold text-ink">Objections</h2>
+          <span className="num rounded-md border border-line bg-raised px-2 py-0.5 text-[11.5px] text-ink-3">
             {open} unresolved
           </span>
         </div>
@@ -147,29 +148,29 @@ function ObjectionsCard({ objections, onCite }) {
           description="Objections raised in calls and emails are tracked here until they are resolved."
         />
       ) : (
-        <ul className="divide-y divide-line/70">
+        <ul className="divide-y divide-line/75">
           {sorted.map((o) => {
             const isOpen = o.status === 'open'
             return (
-              <li key={o.id} className="px-4 py-2.5">
-                <div className="flex items-start gap-2">
+              <li key={o.id} className="px-5 py-3.5">
+                <div className="flex items-start gap-2.5">
                   {isOpen ? (
-                    <CircleDot className="mt-0.5 size-3.5 shrink-0 text-[#fb9aa6]" />
+                    <CircleDot className="mt-0.5 size-4 shrink-0 text-bad-ink" />
                   ) : (
-                    <CircleCheck className="mt-0.5 size-3.5 shrink-0 text-[#6ee7b7]" />
+                    <CircleCheck className="mt-0.5 size-4 shrink-0 text-good-ink" />
                   )}
                   <div className="min-w-0 flex-1">
                     <p
                       className={cx(
-                        'text-[12px] leading-snug',
-                        isOpen ? 'text-ink' : 'text-ink-3 line-through decoration-[#3a4048]',
+                        'text-[13.5px] leading-snug',
+                        isOpen ? 'font-medium text-ink' : 'text-ink-3 line-through',
                       )}
                     >
                       {o.label}
                     </p>
-                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
                       {isOpen ? <Badge tone="bad">unresolved</Badge> : <Badge tone="good">resolved</Badge>}
-                      {o.owner && <span className="text-[9.5px] text-ink-3">owner {o.owner}</span>}
+                      {o.owner && <span className="text-[12px] text-ink-3">owner {o.owner}</span>}
                       {(o.sourceInteractionIds ?? []).map((id) => (
                         <CiteChip key={id} id={id} onClick={onCite} />
                       ))}
@@ -235,7 +236,7 @@ function DealWorkspace({ id }) {
           <EmptyState
             icon={Building2}
             title="Deal not found"
-            description="This deal does not exist in the current workspace, or the backend has not seeded it yet."
+            description="This deal does not exist in the current workspace, or it has not been seeded yet."
             action={
               <Link to={path('/deals')} className="btn btn-primary">
                 Back to deals
@@ -249,15 +250,15 @@ function DealWorkspace({ id }) {
 
   if (status === 'loading' && !deal) {
     return (
-      <div className="mx-auto max-w-[1440px] space-y-3">
-        <Skeleton className="h-4 w-24" />
+      <div className="mx-auto max-w-[1440px] space-y-4">
+        <Skeleton className="h-5 w-24" />
         <HeaderSkeleton />
-        <div className="grid gap-3 xl:grid-cols-12">
-          <div className="space-y-3 xl:col-span-8">
+        <div className="grid gap-4 xl:grid-cols-12">
+          <div className="space-y-4 xl:col-span-8">
             <Skeleton className="h-64" />
             <Skeleton className="h-72" />
           </div>
-          <Skeleton className="h-[420px] xl:col-span-4" />
+          <Skeleton className="h-[460px] xl:col-span-4" />
         </div>
       </div>
     )
@@ -284,38 +285,33 @@ function DealWorkspace({ id }) {
   const synced = interactions.filter((i) => i.memoryStatus === 'synced').length
   const health = deal.healthScore
   const healthKnown = typeof health === 'number'
-  const healthTone = healthKnown ? (health >= 70 ? 'bg-good' : health >= 45 ? 'bg-warn' : 'bg-bad') : 'bg-ink-3'
 
   return (
-    <div className="mx-auto max-w-[1440px] space-y-3">
+    <div className="mx-auto max-w-[1440px] space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Link
           to={path('/deals')}
-          className="inline-flex items-center gap-1.5 text-[11.5px] text-ink-3 transition-colors hover:text-ink"
+          className="inline-flex items-center gap-1.5 text-[13.5px] font-medium text-ink-3 transition-colors hover:text-ink"
         >
-          <ArrowLeft className="size-3.5" />
+          <ArrowLeft className="size-4" />
           Deals
         </Link>
-        <div className="flex items-center gap-1.5">
-          {isDemo && (
-            <span className="rounded border border-[#4a3a17] bg-[#1c1709] px-1.5 py-px text-[9.5px] font-semibold tracking-wide text-[#f7c46c] uppercase">
-              Sample data
-            </span>
-          )}
-          <span className="text-[10.5px] text-ink-3">Deal {deal.id}</span>
+        <div className="flex items-center gap-2.5">
+          {isDemo && <span className="sample-tag">Sample data</span>}
+          <span className="font-mono text-[12px] text-ink-3">{deal.id}</span>
         </div>
       </div>
 
       {/* header */}
       <header className="card overflow-hidden">
-        <div className="flex flex-wrap items-start justify-between gap-4 px-4 py-4 lg:px-5">
-          <div className="flex min-w-0 items-start gap-3">
-            <span className="flex size-11 shrink-0 items-center justify-center rounded-lg border border-line bg-[#15181c] text-[13px] font-semibold text-ink-2">
+        <div className="flex flex-wrap items-start justify-between gap-5 px-5 py-5 lg:px-6">
+          <div className="flex min-w-0 items-start gap-3.5">
+            <span className="flex size-12 shrink-0 items-center justify-center rounded-xl border border-line bg-raised font-display text-[15px] font-bold text-ink-2">
               {deal.company.slice(0, 2).toUpperCase()}
             </span>
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <h1 className="text-[20px] leading-tight font-semibold tracking-[-0.025em] text-ink">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="font-display text-[26px] leading-tight font-bold tracking-[-0.025em] text-ink">
                   {deal.company}
                 </h1>
                 <Badge tone={stageTone(deal.stage)}>{deal.stage}</Badge>
@@ -323,28 +319,28 @@ function DealWorkspace({ id }) {
                   {deal.status}
                 </Badge>
               </div>
-              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-ink-3">
+              <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-ink-3">
                 {deal.industry && deal.industry !== '—' && (
-                  <span className="flex items-center gap-1">
-                    <Building2 className="size-3" />
+                  <span className="flex items-center gap-1.5">
+                    <Building2 className="size-3.5" />
                     {deal.industry}
                   </span>
                 )}
                 {deal.location && deal.location !== '—' && (
-                  <span className="flex items-center gap-1">
-                    <MapPin className="size-3" />
+                  <span className="flex items-center gap-1.5">
+                    <MapPin className="size-3.5" />
                     {deal.location}
                   </span>
                 )}
                 {deal.employees && deal.employees !== '—' && (
-                  <span className="flex items-center gap-1">
-                    <Users className="size-3" />
+                  <span className="flex items-center gap-1.5">
+                    <Users className="size-3.5" />
                     {deal.employees}
                   </span>
                 )}
                 {deal.website && (
-                  <span className="flex items-center gap-1">
-                    <Globe className="size-3" />
+                  <span className="flex items-center gap-1.5">
+                    <Globe className="size-3.5" />
                     {deal.website}
                   </span>
                 )}
@@ -352,37 +348,34 @@ function DealWorkspace({ id }) {
             </div>
           </div>
 
-          <div className="flex flex-col items-end gap-1.5">
+          <div className="flex flex-col items-start gap-1 sm:items-end">
             <p className="eyebrow">Deal value</p>
-            <p className="num text-[22px] leading-none font-semibold tracking-[-0.03em] text-ink">
+            <p className="num font-display text-[26px] leading-none font-bold tracking-[-0.03em] text-ink">
               {formatCurrency(deal.value, deal.currency)}
             </p>
-            <div className="flex items-center gap-1.5 text-[10.5px] text-ink-3">
-              <UserRound className="size-3" />
+            <div className="mt-0.5 flex items-center gap-1.5 text-[12.5px] text-ink-3">
+              <UserRound className="size-3.5" />
               {deal.owner}
             </div>
           </div>
         </div>
 
         {deal.summary && (
-          <p className="border-t border-line px-4 py-2.5 text-[12px] leading-relaxed text-ink-2 lg:px-5">
+          <p className="border-t border-line px-5 py-3 text-[13.5px] leading-relaxed text-ink-2 lg:px-6">
             {deal.summary}
           </p>
         )}
 
-        <div className="grid grid-cols-2 gap-x-4 gap-y-3 border-t border-line px-4 py-3 sm:grid-cols-3 lg:grid-cols-5 lg:px-5">
-          <div className="min-w-0">
-            <p className="eyebrow">Deal health</p>
-            <div className="mt-1.5 flex items-center gap-2">
-              <div className="h-1.5 w-14 overflow-hidden rounded-full bg-[#1a1e23]">
-                <div
-                  className={cx('h-full rounded-full', healthTone)}
-                  style={{ width: `${healthKnown ? Math.min(100, Math.max(4, health)) : 0}%` }}
-                />
-              </div>
-              <span className="num text-[12px] font-medium text-ink">{healthKnown ? health : '—'}</span>
+        <div className="grid grid-cols-2 items-center gap-x-5 gap-y-4 border-t border-line px-5 py-4 sm:grid-cols-3 lg:grid-cols-5 lg:px-6">
+          <div className="flex items-center gap-3">
+            <HealthRingGauge score={healthKnown ? health : null} size={58} />
+            <div className="min-w-0">
+              <p className="eyebrow">Health</p>
+              <p className="mt-0.5 text-[13px] font-medium text-ink-2">
+                {healthKnown ? (health >= 70 ? 'Healthy' : health >= 45 ? 'Watch' : 'At risk') : 'Unscored'}
+              </p>
+              <p className="text-[12px] text-ink-3">{healthKnown ? 'out of 100' : 'no score yet'}</p>
             </div>
-            <p className="mt-0.5 text-[10px] text-ink-3">{healthKnown ? 'of 100' : 'not scored yet'}</p>
           </div>
           <Stat label="Interactions" value={interactions.length} hint={`${synced} synced to memory`} />
           <Stat
@@ -406,8 +399,8 @@ function DealWorkspace({ id }) {
       </header>
 
       {/* body */}
-      <div className="grid gap-3 xl:grid-cols-12">
-        <div className="min-w-0 space-y-3 xl:col-span-8">
+      <div className="grid gap-4 xl:grid-cols-12">
+        <div className="min-w-0 space-y-4 xl:col-span-8">
           <BriefingPanel
             deal={{ ...deal, interactions }}
             briefing={briefing.data}
@@ -428,16 +421,16 @@ function DealWorkspace({ id }) {
             />
           </div>
 
-          <div className="grid gap-3 md:grid-cols-2">
+          <div className="grid gap-4 md:grid-cols-2">
             <ConcernsCard concerns={concerns} onCite={cite} />
             <ObjectionsCard objections={objections} onCite={cite} />
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[10.5px] text-ink-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[12.5px] text-ink-3">
             <span className="flex items-center gap-1.5">
-              <CalendarClock className="size-3" />
+              <CalendarClock className="size-3.5" />
               Created {formatDate(deal.createdAt)} · {interactions.length} interactions ·{' '}
-              {formatCompact(deal.value, deal.currency)} pipeline
+              {formatCompact(deal.value, deal.currency)} value
             </span>
             <button
               type="button"
@@ -445,9 +438,9 @@ function DealWorkspace({ id }) {
                 document.getElementById('timeline')?.scrollIntoView({ behavior: 'smooth' })
                 setTimeout(() => document.querySelector('#timeline textarea')?.focus(), 400)
               }}
-              className="inline-flex items-center gap-1 text-ink-2 hover:text-ink"
+              className="inline-flex items-center gap-1.5 font-medium text-brand-2 hover:underline"
             >
-              <MessageSquarePlus className="size-3" />
+              <MessageSquarePlus className="size-3.5" />
               Log another interaction
             </button>
           </div>
@@ -468,10 +461,9 @@ function DealWorkspace({ id }) {
         </div>
       </div>
 
-      <p className="flex items-center gap-1.5 px-1 text-[10.5px] text-ink-3">
-        <Sparkles className="size-3" />
-        Briefings and answers are generated from recorded interactions and cite their sources. Confirm with the
-        customer before acting.
+      <p className="flex items-center gap-2 px-1 text-[12px] text-ink-3">
+        <Sparkles className="size-3.5" />
+        Meeting Briefings and answers cite recorded Interactions. Confirm with the customer before external use.
       </p>
     </div>
   )

@@ -1,15 +1,28 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en" data-theme="obsidian" class="dark">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#08090a" />
+    <meta name="theme-color" content="#08090c" />
     <meta
       name="description"
       content="DealMind — AI sales intelligence that remembers every customer conversation, surfaces risk and prepares you for the next meeting."
     />
     <title>DealMind — AI Sales Intelligence</title>
+    <script>
+      (function () {
+        try {
+          var allowed = { obsidian: '#08090c', midnight: '#060d18', graphite: '#0c0c0b', daylight: '#f4f6fb' };
+          var stored = localStorage.getItem('dealmind.theme');
+          var theme = stored && allowed[stored] ? stored : 'obsidian';
+          document.documentElement.setAttribute('data-theme', theme);
+          document.documentElement.classList.toggle('dark', theme !== 'daylight');
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', allowed[theme]);
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

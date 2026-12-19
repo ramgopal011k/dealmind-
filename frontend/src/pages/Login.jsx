@@ -12,35 +12,51 @@ import {
   updatePassword,
 } from '../services/api'
 import { useSession } from '../lib/useConnection'
+import { ThemeDropdown } from '../components/ThemeSwitcher'
 
-const focus = 'focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#c6bdff]'
-const inputClass = `min-h-11 w-full rounded-md border border-[#696d82] bg-[#12141a] px-3 text-[#f3f2fb] ${focus}`
-const submitClass = `flex min-h-11 w-full items-center justify-center gap-2 rounded-md bg-[#c6bdff] px-4 font-semibold text-[#1b1035] hover:bg-[#d7d0ff] disabled:opacity-70 ${focus}`
-const linkButtonClass = `inline-flex min-h-11 items-center rounded text-sm font-medium text-[#d1c8ff] underline underline-offset-4 hover:text-[#e6e1ff] ${focus}`
+const focus = 'focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand'
+const inputClass = `field min-h-11`
+const submitClass = `btn btn-primary min-h-11 w-full text-[14px] ${focus}`
+const linkButtonClass = `inline-flex min-h-10 items-center rounded text-[13.5px] font-medium text-brand-2 underline underline-offset-4 hover:text-ink ${focus}`
 
 export function AuthFrame({ title, description, children }) {
   return (
-    <main className="grid min-h-dvh bg-[#0b0c10] text-[#f3f2fb] lg:grid-cols-2">
-      <section className="flex flex-col justify-between border-b border-[#3c3756] bg-[#17132b] px-6 py-6 sm:px-10 lg:border-r lg:border-b-0 lg:px-16 lg:py-12">
-        <Link to="/" className={`inline-flex min-h-11 w-fit items-center gap-2 rounded text-lg font-semibold ${focus}`}>
-          <span className="grid size-8 place-items-center rounded-md bg-[#c6bdff] text-[#1b1035]" aria-hidden="true">
-            <LockKeyhole className="size-4" />
-          </span>
-          DealMind
-        </Link>
-        <div className="mt-8 max-w-lg pb-2 lg:mt-0 lg:pb-16">
-          <p className="text-sm font-medium text-[#c6bdff]">Sales Intelligence</p>
-          <p className="mt-2 text-2xl font-semibold tracking-tight lg:text-5xl">Prepare for your next customer conversation.</p>
-          <p className="mt-3 max-w-sm text-sm leading-relaxed text-[#d5d1e5] lg:text-base">Review your deals, customer notes, and meeting briefings in your own private workspace.</p>
+    <main className="grid min-h-dvh bg-canvas text-ink lg:grid-cols-2">
+      <section className="hairline-grid relative flex flex-col justify-between overflow-hidden border-b border-line bg-surface px-6 py-7 sm:px-10 lg:border-r lg:border-b-0 lg:px-16 lg:py-12">
+        <div
+          className="pointer-events-none absolute -top-24 -left-24 size-96 rounded-full blur-3xl"
+          style={{ backgroundColor: 'var(--dm-brand-glow)' }}
+          aria-hidden="true"
+        />
+        <div className="relative flex items-center justify-between gap-4">
+          <Link to="/" className={`inline-flex min-h-11 w-fit items-center gap-2.5 rounded-lg font-display text-[19px] font-bold tracking-[-0.02em] text-ink ${focus}`}>
+            <span className="grid size-9 place-items-center rounded-xl border border-brand-border bg-brand-soft text-brand-2" aria-hidden="true">
+              <LockKeyhole className="size-4.5" />
+            </span>
+            DealMind
+          </Link>
+          <ThemeDropdown className="lg:hidden" />
+        </div>
+        <div className="relative mt-10 max-w-lg pb-2 lg:mt-0 lg:pb-16">
+          <p className="eyebrow text-brand-2">Sales Intelligence</p>
+          <p className="mt-3 font-display text-3xl leading-[1.12] font-bold tracking-[-0.03em] text-ink lg:text-5xl">
+            Prepare for your next customer conversation.
+          </p>
+          <p className="mt-4 max-w-md text-[15px] leading-relaxed text-ink-2 lg:text-[16px]">
+            Review your deals, recorded interactions, concerns, objections, and cited meeting briefings in your own private workspace.
+          </p>
         </div>
       </section>
-      <section className="flex items-center justify-center px-6 py-10 sm:px-10 lg:py-16">
+      <section className="relative flex items-center justify-center px-6 py-10 sm:px-10 lg:py-16">
+        <div className="absolute top-6 right-6 hidden lg:block">
+          <ThemeDropdown label />
+        </div>
         <div className="w-full max-w-sm">
-          <h1 className="text-3xl font-semibold tracking-tight">{title}</h1>
-          <p className="mt-2 text-sm leading-relaxed text-[#c7c9d7]">{description}</p>
+          <h1 className="font-display text-[28px] font-bold tracking-[-0.025em] text-ink">{title}</h1>
+          <p className="mt-2 text-[14px] leading-relaxed text-ink-2">{description}</p>
           {children}
-          <Link to="/demo" className={`mt-4 inline-flex min-h-11 items-center rounded text-sm font-medium text-[#d1c8ff] underline underline-offset-4 ${focus}`}>
-            Explore the sample demo
+          <Link to="/demo" className={`mt-5 inline-flex min-h-10 items-center rounded text-[13.5px] font-medium text-brand-2 underline underline-offset-4 hover:text-ink ${focus}`}>
+            Explore the sample demo →
           </Link>
         </div>
       </section>
@@ -154,13 +170,13 @@ export default function Login({ initialMode = 'signin' }) {
   return (
     <AuthFrame title={title} description={description}>
       {selfSignup && !isReset && (
-        <div className="mt-5 grid grid-cols-2 rounded-md border border-[#3c3756] bg-[#12141a] p-1" role="tablist" aria-label="Account access">
+        <div className="mt-5 grid grid-cols-2 rounded-xl border border-line bg-inset p-1" role="tablist" aria-label="Account access">
           <button
             type="button"
             role="tab"
             aria-selected={!isSignUp}
             onClick={() => switchMode('signin')}
-            className={`min-h-10 rounded px-3 text-sm font-medium transition-colors ${focus} ${!isSignUp ? 'bg-[#2a2544] text-[#f3f2fb]' : 'text-[#b7b8c9] hover:text-[#f3f2fb]'}`}
+            className={`min-h-10 rounded-lg px-3 text-[13.5px] font-semibold transition-colors ${focus} ${!isSignUp ? 'bg-brand-soft text-ink shadow-[inset_0_0_0_1px_var(--dm-brand-border)]' : 'text-ink-3 hover:text-ink'}`}
           >
             Sign in
           </button>
@@ -169,7 +185,7 @@ export default function Login({ initialMode = 'signin' }) {
             role="tab"
             aria-selected={isSignUp}
             onClick={() => switchMode('signup')}
-            className={`min-h-10 rounded px-3 text-sm font-medium transition-colors ${focus} ${isSignUp ? 'bg-[#2a2544] text-[#f3f2fb]' : 'text-[#b7b8c9] hover:text-[#f3f2fb]'}`}
+            className={`min-h-10 rounded-lg px-3 text-[13.5px] font-semibold transition-colors ${focus} ${isSignUp ? 'bg-brand-soft text-ink shadow-[inset_0_0_0_1px_var(--dm-brand-border)]' : 'text-ink-3 hover:text-ink'}`}
           >
             Create account
           </button>
@@ -177,13 +193,13 @@ export default function Login({ initialMode = 'signin' }) {
       )}
 
       {notice && (
-        <p role="status" className="mt-5 rounded-md border border-[#3f594d] bg-[#10211a] px-3 py-2.5 text-sm text-[#c8f5df]">
+        <p role="status" className="mt-5 rounded-lg border border-good-border bg-good-soft px-3.5 py-3 text-[13.5px] text-good-ink">
           {notice}
         </p>
       )}
 
       {signupBlocked && (
-        <p role="alert" className="mt-5 text-sm text-[#ffb9c2]">
+        <p role="alert" className="mt-5 text-[13.5px] text-bad-ink">
           Public account creation is disabled for this workspace. Sign in with an existing account.
         </p>
       )}
@@ -191,27 +207,27 @@ export default function Login({ initialMode = 'signin' }) {
       {isSignUp ? (
         <form className="mt-6 space-y-4" onSubmit={submitSignUp}>
           <label className="block space-y-1.5">
-            <span className="text-sm font-medium">Full name</span>
+            <span className="text-[13.5px] font-medium text-ink-2">Full name</span>
             <input className={inputClass} name="full_name" type="text" autoComplete="name" maxLength={200} required />
           </label>
           <label className="block space-y-1.5">
-            <span className="text-sm font-medium">Workspace or company name <span className="font-normal text-[#9da0b3]">(optional)</span></span>
+            <span className="text-[13.5px] font-medium text-ink-2">Workspace or company name <span className="font-normal text-ink-3">(optional)</span></span>
             <input className={inputClass} name="company_name" type="text" autoComplete="organization" maxLength={200} />
           </label>
           <label className="block space-y-1.5">
-            <span className="text-sm font-medium">Work email</span>
+            <span className="text-[13.5px] font-medium text-ink-2">Work email</span>
             <input className={inputClass} name="email" type="email" autoComplete="username" required />
           </label>
           <label className="block space-y-1.5">
-            <span className="text-sm font-medium">Password</span>
+            <span className="text-[13.5px] font-medium text-ink-2">Password</span>
             <input className={inputClass} name="password" type="password" autoComplete="new-password" minLength={12} required />
           </label>
           <label className="block space-y-1.5">
-            <span className="text-sm font-medium">Confirm password</span>
+            <span className="text-[13.5px] font-medium text-ink-2">Confirm password</span>
             <input className={inputClass} name="confirm" type="password" autoComplete="new-password" minLength={12} required />
           </label>
           {(error || !authConfigured) && (
-            <p role="alert" className="text-sm text-[#ffb9c2]">{error || 'Workspace sign-in is not configured yet.'}</p>
+            <p role="alert" className="text-[13.5px] text-bad-ink">{error || 'Workspace sign-in is not configured yet.'}</p>
           )}
           <button className={submitClass} type="submit" disabled={!ready || busy || !authConfigured}>
             {busy ? 'Creating account…' : 'Create account'} <ArrowRight className="size-4" aria-hidden="true" />
@@ -220,11 +236,11 @@ export default function Login({ initialMode = 'signin' }) {
       ) : isReset ? (
         <form className="mt-6 space-y-4" onSubmit={submitReset}>
           <label className="block space-y-1.5">
-            <span className="text-sm font-medium">Work email</span>
+            <span className="text-[13.5px] font-medium text-ink-2">Work email</span>
             <input className={inputClass} name="email" type="email" autoComplete="username" required />
           </label>
           {(error || !authConfigured) && (
-            <p role="alert" className="text-sm text-[#ffb9c2]">{error || 'Workspace sign-in is not configured yet.'}</p>
+            <p role="alert" className="text-[13.5px] text-bad-ink">{error || 'Workspace sign-in is not configured yet.'}</p>
           )}
           <button className={submitClass} type="submit" disabled={!ready || busy || !authConfigured}>
             {busy ? 'Sending link…' : 'Send reset link'} <ArrowRight className="size-4" aria-hidden="true" />
@@ -236,15 +252,15 @@ export default function Login({ initialMode = 'signin' }) {
       ) : (
         <form className="mt-6 space-y-4" onSubmit={submitSignIn}>
           <label className="block space-y-1.5">
-            <span className="text-sm font-medium">Work email</span>
+            <span className="text-[13.5px] font-medium text-ink-2">Work email</span>
             <input className={inputClass} name="email" type="email" autoComplete="username" required />
           </label>
           <label className="block space-y-1.5">
-            <span className="text-sm font-medium">Password</span>
+            <span className="text-[13.5px] font-medium text-ink-2">Password</span>
             <input className={inputClass} name="password" type="password" autoComplete="current-password" required />
           </label>
           {(error || !authConfigured) && (
-            <p role="alert" className="text-sm text-[#ffb9c2]">{error || 'Workspace sign-in is not configured yet.'}</p>
+            <p role="alert" className="text-[13.5px] text-bad-ink">{error || 'Workspace sign-in is not configured yet.'}</p>
           )}
           <button className={submitClass} type="submit" disabled={!ready || busy || !authConfigured}>
             {busy ? 'Signing in…' : 'Sign in'} <ArrowRight className="size-4" aria-hidden="true" />
@@ -298,20 +314,26 @@ export function ResetPassword() {
 
   return (
     <AuthFrame title="Set your password" description="Choose a password for your DealMind workspace.">
-      {!ready && <p role="status" className="mt-5">Checking your setup link…</p>}
-      {ready && !valid && <p role="alert" className="mt-5 text-[#ffb9c2]">This setup link has expired or is incomplete. Request a new link from the sign-in page or ask your workspace owner.</p>}
+      {!ready && <p role="status" className="mt-5 text-[14px] text-ink-2">Checking your setup link…</p>}
+      {ready && !valid && (
+        <p role="alert" className="mt-5 text-[14px] text-bad-ink">
+          This setup link has expired or is incomplete. Request a new link from the sign-in page or ask your workspace owner.
+        </p>
+      )}
       {valid && (
         <form className="mt-7 space-y-4" onSubmit={submit}>
           <label className="block space-y-1.5">
-            <span className="text-sm font-medium">New password</span>
+            <span className="text-[13.5px] font-medium text-ink-2">New password</span>
             <input className={inputClass} name="password" type="password" autoComplete="new-password" minLength={12} required />
           </label>
           <label className="block space-y-1.5">
-            <span className="text-sm font-medium">Confirm password</span>
+            <span className="text-[13.5px] font-medium text-ink-2">Confirm password</span>
             <input className={inputClass} name="confirm" type="password" autoComplete="new-password" minLength={12} required />
           </label>
-          {error && <p role="alert" className="text-sm text-[#ffb9c2]">{error}</p>}
-          <button className={submitClass} type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save password'}</button>
+          {error && <p role="alert" className="text-[13.5px] text-bad-ink">{error}</p>}
+          <button className={submitClass} type="submit" disabled={busy}>
+            {busy ? 'Saving…' : 'Save password'}
+          </button>
         </form>
       )}
     </AuthFrame>
