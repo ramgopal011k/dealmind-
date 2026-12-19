@@ -1,5 +1,6 @@
 import logging
 from contextlib import asynccontextmanager
+from math import ceil
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -9,7 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from .config import Settings
 from .database import Database
 from .routes import ai, dashboard, deals, interactions
-from .services.llm_service import AIUnavailable, InvalidAIResponse, LLMService
+from .services.llm_service import AIRateLimited, AIUnavailable, InvalidAIResponse, LLMService
 from .services.memory_service import MemoryService
 
 
@@ -62,9 +63,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def ai_unavailable(_request: Request, error: AIUnavailable) -> JSONResponse:
         return JSONResponse(status_code=503, content={"detail": str(error)})
 
+    @api.exception_handler(AIRateLimited)
+    async def ai_rate_limited(_request: Request, error: AIRateLimited) -> JSONResponse:
+        headers = {}
+        if error.retry_after is not None:
+            headers["Retry-After"] = str(ceil(error.retry_after))
+        return JSONResponse(status_code=429, content={"detail": str(error)}, headers=headers)
+
     @api.exception_handler(InvalidAIResponse)
-    async def invalid_ai_response(_request: Request, _error: InvalidAIResponse) -> JSONResponse:
-        return JSONResponse(status_code=502, content={"detail": "AI returned invalid evidence"})
+    async def invalid_ai_response(_request: Request, error: InvalidAIResponse) -> JSONResponse:
+        return JSONResponse(
+            status_code=502, content={"detail": str(error) or "AI returned invalid evidence"}
+        )
 
     return api
 

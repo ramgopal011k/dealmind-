@@ -40,14 +40,40 @@ class RecentInteraction(Interaction):
     company_name: str
 
 
+class PortfolioSignal(Signal):
+    deal_id: int
+
+
+class DealPriority(BaseModel):
+    deal: DealSummary
+    reasons: list[Signal]
+
+
+class MemoryCounts(BaseModel):
+    total: int
+    synced: int
+    pending: int
+    failed: int
+    not_configured: int
+
+
+class Intelligence(BaseModel):
+    deals: list[DealSummary]
+    concerns: list[PortfolioSignal]
+    objections: list[PortfolioSignal]
+    interactions: list[RecentInteraction]
+    memory_sync: MemoryCounts
+
+
 class DashboardMetrics(BaseModel):
     total_deals: int
     pipeline_value: Decimal
     at_risk_deals: int
     recent_activity: int
     won_value: Decimal
+    value_at_risk: Decimal
 
-    @field_serializer("pipeline_value", "won_value", when_used="json")
+    @field_serializer("pipeline_value", "won_value", "value_at_risk", when_used="json")
     def serialize_values(self, value: Decimal) -> float:
         return float(value)
 
@@ -67,3 +93,4 @@ class Dashboard(BaseModel):
     deals: list[DealSummary]
     interactions: list[RecentInteraction]
     pipeline: list[PipelineStage]
+    priority_deals: list[DealPriority]

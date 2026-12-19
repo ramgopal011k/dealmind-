@@ -153,3 +153,86 @@ def test_ai_without_key_or_history(client):
     unavailable = client.post(f"{prefix}/briefing")
     assert unavailable.status_code == 503
     assert unavailable.json() == {"detail": "Groq is not configured"}
+
+
+def test_briefing_restores_original_punctuation_and_omits_unsupported_items(provider):
+    original = "OpenAI funded a working-capital loan to support the build-out."
+
+    def respond(_request):
+        supported = {"interaction_id": note_id, "quote": original.replace("-", "‑")}
+        unsupported = {"interaction_id": note_id, "quote": "The loan was cancelled."}
+        return completion({
+            "overview": [supported],
+            "previous_concerns": [],
+            "unresolved_objections": [unsupported],
+            "recent_developments": [supported, unsupported],
+            "suggested_questions": [],
+            "recommendations": [{"text": "Discuss the cancellation.", "evidence": unsupported}],
+        })
+
+    with provider(respond) as client:
+        deal_id = post_deal(client)["id"]
+        note_id = post_note(client, deal_id, original)["id"]
+        response = client.post(f"/api/deals/{deal_id}/briefing")
+        assert response.status_code == 200
+        body = response.json()
+        assert original in body["customer_overview"]
+        assert body["references"][0]["quote"] == original
+        assert body["recent_developments"] == [original]
+        assert body["unresolved_objections"] == body["recommendations"] == []
+
+
+@pytest.mark.parametrize(("delay", "expected_calls", "expected_status"), [(1, 2, 200), (24, 1, 429)])
+def test_rate_limit_retry_within_request_budget(
+    provider, monkeypatch, delay, expected_calls, expected_status
+):
+    calls = []
+    sleeps = []
+    monkeypatch.setattr(llm_service, "sleep", sleeps.append)
+
+    def respond(request):
+        calls.append(request)
+        if len(calls) == 1:
+            return httpx.Response(429, headers={"Retry-After": str(delay)}, json={
+                "error": {"message": "Rate limit reached"}
+            })
+        return completion({"quotes": [], "suggestions": []})
+
+    with provider(respond) as client:
+        deal_id = post_deal(client)["id"]
+        post_note(client, deal_id, "The buyer requested a follow-up.")
+        response = client.post(f"/api/deals/{deal_id}/ask", json={"question": "Who signed?"})
+        assert response.status_code == expected_status
+        assert len(calls) == expected_calls
+        if expected_status == 429:
+            assert response.headers["Retry-After"] == str(delay)
+            assert "rate limited" in response.json()["detail"]
+            assert sleeps == []
+        else:
+            assert sleeps == [delay]
+
+
+@pytest.mark.parametrize("recovers", [True, False])
+def test_provider_invalid_json_gets_one_compact_retry(provider, recovers):
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        if len(requests) == 2 and recovers:
+            return completion({"quotes": [], "suggestions": []})
+        return httpx.Response(400, json={
+            "error": {"code": "json_validate_failed", "message": "Failed to generate JSON."}
+        })
+
+    with provider(respond) as client:
+        deal_id = post_deal(client)["id"]
+        post_note(client, deal_id, "The buyer requested a security review.")
+        response = client.post(f"/api/deals/{deal_id}/ask", json={"question": "Who signed?"})
+        assert len(requests) == 2
+        assert "compact JSON object" in requests[1]["messages"][0]["content"]
+        if recovers:
+            assert response.status_code == 200
+            assert response.json()["answer"] == INSUFFICIENT_RECORDS
+        else:
+            assert response.status_code == 502
+            assert response.json() == {"detail": "AI returned an invalid response"}

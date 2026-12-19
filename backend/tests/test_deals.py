@@ -91,10 +91,12 @@ def test_frontend_create_timeline_search_and_dashboard(client):
     dashboard = client.get("/api/dashboard").json()
     assert dashboard["metrics"] == {
         "total_deals": 1, "pipeline_value": 1500000, "at_risk_deals": 1,
-        "recent_activity": 2, "won_value": 0,
+        "recent_activity": 2, "won_value": 0, "value_at_risk": 1500000,
     }
     assert dashboard["pipeline"] == [{"stage": "Discovery", "count": 1, "value": 1500000}]
     assert dashboard["interactions"][0]["company_name"] == "Acme Technologies"
+    assert dashboard["priority_deals"][0]["deal"]["id"] == deal["id"]
+    assert dashboard["priority_deals"][0]["reasons"][0]["id"] == "repeated-postponements"
 
 
 def test_interaction_accepts_optional_occurrence_date(client):
@@ -108,3 +110,39 @@ def test_interaction_accepts_optional_occurrence_date(client):
     assert stored.json()["timestamp"] == "2026-12-17T04:30:00Z"
     assert client.get(path).json() == [stored.json()]
     assert client.post(path, json={"content": "Missing timezone", "date": "2026-12-17T10:00:00"}).status_code == 422
+
+
+def test_portfolio_derives_risk_from_open_blockers_and_matching_resolutions(client):
+    deal_id = post_deal(client, status="On Track")["id"]
+    other_id = post_deal(client, company_name="Other customer", status="On Track")["id"]
+    path = f"/api/deals/{deal_id}"
+    post_note(client, deal_id, "The buyer blocked off calendar time for a call.")
+    assert client.get(path).json()["status"] == "On Track"
+
+    security = post_note(client, deal_id, "The security review is blocked.")
+    privacy = post_note(client, deal_id, "The deal is blocked by data residency.")
+    other = post_note(client, other_id, "The security review is blocked.")
+    assert client.get(path).json()["status"] == "At Risk"
+
+    portfolio = client.get("/api/intelligence").json()
+    assert {(item["deal_id"], tuple(item["source_interaction_ids"])) for item in portfolio["objections"]} == {
+        (deal_id, (str(security["id"]),)),
+        (deal_id, (str(privacy["id"]),)),
+        (other_id, (str(other["id"]),)),
+    }
+    assert {item["deal_id"] for item in portfolio["interactions"]} == {deal_id, other_id}
+    assert portfolio["memory_sync"] == {
+        "total": 4, "synced": 0, "pending": 0, "failed": 0, "not_configured": 4,
+    }
+
+    post_note(client, deal_id, "The buyer has not cleared the security review.")
+    assert client.get(path).json()["open_objections"] == 2
+    post_note(client, deal_id, "The security review has been approved.")
+    remaining = client.get(path).json()
+    assert remaining["recorded_status"] == "On Track"
+    assert [item["source_interaction_ids"] for item in remaining["objections"]] == [[str(privacy["id"])]]
+    post_note(client, deal_id, "The data residency concern was resolved.")
+    cleared = client.get(path).json()
+    assert cleared["status"] == cleared["recorded_status"] == "On Track"
+    assert cleared["open_objections"] == 0
+    assert client.get("/api/dashboard").json()["metrics"]["at_risk_deals"] == 1
