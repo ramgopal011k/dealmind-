@@ -58,7 +58,7 @@ export function ThemeDropdown({ align = 'right', label = false, className = '' }
           role="menu"
           aria-label="Color themes"
           className={cx(
-            'popover animate-fade-up absolute z-50 mt-2 w-64 overflow-hidden p-1.5',
+            'popover absolute z-50 mt-2 w-60 overflow-hidden p-1.5',
             align === 'left' ? 'left-0' : 'right-0',
           )}
         >
@@ -103,7 +103,7 @@ export function ThemeCards() {
     <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Workspace theme">
       {themes.map((item) => {
         const active = item.id === themeId
-        const [canvas, panel, primary, secondary] = item.swatches
+        const [canvas, panel, primary, highlight] = item.swatches
         return (
           <button
             key={item.id}
@@ -112,37 +112,39 @@ export function ThemeCards() {
             aria-checked={active}
             onClick={() => setTheme(item.id)}
             className={cx(
-              'group flex flex-col gap-3 rounded-xl border p-3.5 text-left transition-all',
+              'group flex flex-col gap-3 rounded-xl border p-3.5 text-left transition-colors',
               active
                 ? 'border-brand-border bg-brand-soft shadow-[0_0_0_1px_var(--dm-brand-border)]'
                 : 'border-line bg-inset hover:border-line-2 hover:bg-hover',
             )}
           >
             <div
-              className="flex h-16 items-end gap-2 overflow-hidden rounded-lg border p-2.5"
+              className="flex h-16 items-center gap-2 overflow-hidden rounded-lg border p-2.5"
               style={{
                 backgroundColor: canvas,
-                borderColor: item.mode === 'light' ? '#d8e0ec' : 'rgba(255,255,255,0.1)',
+                borderColor: item.mode === 'light' ? '#dfe3e8' : '#2c323d',
               }}
               aria-hidden="true"
             >
               <div
-                className="flex h-full flex-1 flex-col justify-between rounded-md p-2"
-                style={{ backgroundColor: panel }}
+                className="flex h-full flex-1 flex-col justify-between rounded-md border p-2"
+                style={{
+                  backgroundColor: panel,
+                  borderColor: item.mode === 'light' ? '#dfe3e8' : '#2c323d',
+                }}
               >
+                <span
+                  className="h-2 w-24 rounded-xs"
+                  style={{
+                    backgroundColor: item.mode === 'light' ? highlight : 'rgba(253, 224, 71, 0.24)',
+                  }}
+                />
                 <div className="flex items-center gap-1.5">
-                  <span className="size-2 rounded-full" style={{ backgroundColor: primary }} />
-                  <span className="size-2 rounded-full" style={{ backgroundColor: secondary }} />
                   <span
-                    className="h-1.5 w-10 rounded-full opacity-40"
-                    style={{ backgroundColor: item.mode === 'light' ? '#0f172a' : '#f8fafc' }}
+                    className="h-1.5 w-10 rounded-full opacity-50"
+                    style={{ backgroundColor: item.mode === 'light' ? '#14171c' : '#f2f4f6' }}
                   />
-                </div>
-                <div className="flex items-end gap-1">
-                  <span className="h-2.5 w-4 rounded-xs" style={{ backgroundColor: primary, opacity: 0.75 }} />
-                  <span className="h-4 w-4 rounded-xs" style={{ backgroundColor: primary }} />
-                  <span className="h-3 w-4 rounded-xs" style={{ backgroundColor: secondary, opacity: 0.85 }} />
-                  <span className="h-5 w-4 rounded-xs" style={{ backgroundColor: secondary }} />
+                  <span className="h-1.5 w-6 rounded-full" style={{ backgroundColor: primary }} />
                 </div>
               </div>
             </div>

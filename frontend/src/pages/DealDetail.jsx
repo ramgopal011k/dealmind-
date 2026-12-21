@@ -13,7 +13,6 @@ import {
   MessageSquare,
   MessageSquarePlus,
   ShieldAlert,
-  Sparkles,
   UserRound,
   Users,
 } from 'lucide-react'
@@ -31,6 +30,7 @@ import {
 } from '../lib/format'
 import { Badge, EmptyState, ErrorState, Skeleton } from '../components/primitives'
 import { CiteChip } from '../components/Cite'
+import { Quote } from '../components/Quote'
 import { HealthRingGauge } from '../components/Charts'
 import BriefingPanel from '../components/Briefing'
 import Timeline from '../components/Timeline'
@@ -81,7 +81,7 @@ function Stat({ label, value, hint, tone = 'neutral' }) {
   )
 }
 
-function ConcernsCard({ concerns, onCite }) {
+function ConcernsCard({ concerns, interactionMap, onCite }) {
   const open = concerns.filter((c) => c.status === 'open').length
   return (
     <section className="card flex flex-col overflow-hidden">
@@ -114,6 +114,16 @@ function ConcernsCard({ concerns, onCite }) {
                 </div>
                 <Badge tone={severityTone(c.severity)}>{c.severity}</Badge>
               </div>
+              {c.quote && (
+                <div className="mt-2 pl-4.5">
+                  <Quote
+                    quote={c.quote}
+                    interactionId={c.sourceInteractionIds?.[0]}
+                    interaction={interactionMap?.get(c.sourceInteractionIds?.[0])}
+                    onClick={onCite}
+                  />
+                </div>
+              )}
               <div className="mt-2 flex flex-wrap items-center gap-2 pl-4.5">
                 {c.raisedAt && <span className="text-[12px] text-ink-3">raised {formatDate(c.raisedAt)}</span>}
                 {(c.sourceInteractionIds ?? []).map((id) => (
@@ -129,7 +139,7 @@ function ConcernsCard({ concerns, onCite }) {
   )
 }
 
-function ObjectionsCard({ objections, onCite }) {
+function ObjectionsCard({ objections, interactionMap, onCite }) {
   const sorted = [...objections].sort((a, b) => (a.status === 'open' ? -1 : 1) - (b.status === 'open' ? -1 : 1))
   const open = objections.filter((o) => o.status === 'open').length
   return (
@@ -170,6 +180,15 @@ function ObjectionsCard({ objections, onCite }) {
                     >
                       {o.label}
                     </p>
+                    {o.quote && (
+                      <Quote
+                        className="mt-2"
+                        quote={o.quote}
+                        interactionId={o.sourceInteractionIds?.[0]}
+                        interaction={interactionMap?.get(o.sourceInteractionIds?.[0])}
+                        onClick={onCite}
+                      />
+                    )}
                     <div className="mt-2 flex flex-wrap items-center gap-2">
                       {isOpen ? <Badge tone="bad">unresolved</Badge> : <Badge tone="good">resolved</Badge>}
                       {o.owner && <span className="text-[12px] text-ink-3">owner {o.owner}</span>}
@@ -300,6 +319,7 @@ function DealWorkspace({ id }) {
   }
 
   const interactions = deal.interactions ?? []
+  const interactionMap = new Map(interactions.map((item) => [item.id, item]))
   const concerns = deal.concerns ?? []
   const objections = deal.objections ?? []
   const openObjections = objections.filter((o) => o.status === 'open').length
@@ -432,9 +452,9 @@ function DealWorkspace({ id }) {
         aria-label="Deal sections"
       >
         {[
-          { id: 'briefing', label: 'Briefing', icon: FileText },
+          { id: 'briefing', label: 'Brief', icon: FileText },
           { id: 'timeline', label: 'Timeline', icon: MessageSquare },
-          { id: 'ask-panel', label: 'Ask DealMind', icon: Sparkles },
+          { id: 'ask-panel', label: 'Ask DealMind', icon: MessageSquare },
         ].map(({ id: targetId, label, icon: Icon }) => (
           <button
             key={targetId}
@@ -454,6 +474,7 @@ function DealWorkspace({ id }) {
           <div id="briefing" className="scroll-mt-20">
             <BriefingPanel
               deal={{ ...deal, interactions }}
+              interactions={interactions}
               briefing={briefing.data}
               status={briefing.status}
               error={briefing.error}
@@ -470,12 +491,13 @@ function DealWorkspace({ id }) {
               highlightId={highlight.id}
               highlightKey={highlight.key}
               onSaved={onSaved}
+              onDismissHighlight={() => setHighlight({ id: null, key: 0 })}
             />
           </div>
 
           <div className="grid gap-4 md:grid-cols-2">
-            <ConcernsCard concerns={concerns} onCite={cite} />
-            <ObjectionsCard objections={objections} onCite={cite} />
+            <ConcernsCard concerns={concerns} interactionMap={interactionMap} onCite={cite} />
+            <ObjectionsCard objections={objections} interactionMap={interactionMap} onCite={cite} />
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[12.5px] text-ink-3">
@@ -503,6 +525,7 @@ function DealWorkspace({ id }) {
             <AskPanel
               dealId={deal.id}
               company={deal.company}
+              interactions={interactions}
               interactionCount={interactions.length}
               suggestedQuestions={briefing.data?.suggestedQuestions ?? []}
               question={question}
@@ -514,8 +537,8 @@ function DealWorkspace({ id }) {
       </div>
 
       <p className="flex items-center gap-2 px-1 text-[12px] text-ink-3">
-        <Sparkles className="size-3.5" />
-        Meeting Briefings and answers cite recorded Interactions. Confirm with the customer before external use.
+        <FileText className="size-3.5" aria-hidden="true" />
+        Briefs and answers cite recorded Interactions. Confirm with the customer before external use.
       </p>
     </div>
   )

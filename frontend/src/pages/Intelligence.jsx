@@ -5,13 +5,14 @@ import {
   CircleAlert,
   Database,
   FileText,
+  MessageSquare,
   ShieldAlert,
-  Sparkles,
 } from 'lucide-react'
 import { useAsync } from '../lib/useAsync'
 import { useAgentDrawer, useConnection } from '../lib/useConnection'
 import { cx, formatCompact, formatDate, formatRelative, stageTone, statusTone } from '../lib/format'
 import { Badge, EmptyState, ErrorState, SectionCard, Skeleton } from '../components/primitives'
+import { Quote } from '../components/Quote'
 import { ConcernsCategoryChart, MemorySyncDonut, RiskExposureChart } from '../components/Charts'
 
 const CATEGORY_LABEL = {
@@ -79,6 +80,7 @@ export default function Intelligence() {
   const concerns = data?.concerns ?? []
   const objections = data?.objections ?? []
   const interactions = data?.interactions ?? []
+  const interactionMap = new Map(interactions.map((item) => [item.id, item]))
 
   const openObjections = objections.filter((o) => o.status === 'open')
   const openConcerns = concerns.filter((c) => c.status === 'open')
@@ -216,7 +218,7 @@ export default function Intelligence() {
                 <Skeleton className="h-[220px] w-full" />
               ) : concernChartData.length === 0 ? (
                 <EmptyState
-                  icon={Sparkles}
+                  icon={ShieldAlert}
                   title="No concern clusters"
                   description="Concerns appear once interactions mention risks, compliance, or timing."
                 />
@@ -308,6 +310,16 @@ export default function Intelligence() {
                           </p>
                         )}
 
+                        {dealObjections[0]?.quote && (
+                          <div className="mt-2.5">
+                            <Quote
+                              quote={dealObjections[0].quote}
+                              interactionId={dealObjections[0].sourceInteractionIds?.[0]}
+                              interaction={interactionMap.get(dealObjections[0].sourceInteractionIds?.[0])}
+                            />
+                          </div>
+                        )}
+
                         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line/60 pt-2.5">
                           <div className="flex flex-wrap items-center gap-2">
                             {dealObjections.slice(0, 2).map((o) => (
@@ -351,7 +363,7 @@ export default function Intelligence() {
                               }}
                               className="btn btn-accent h-8 px-2.5 text-[12.5px]"
                             >
-                              <Sparkles className="size-3.5" aria-hidden="true" />
+                              <MessageSquare className="size-3.5" aria-hidden="true" />
                               Ask
                             </button>
                           </div>

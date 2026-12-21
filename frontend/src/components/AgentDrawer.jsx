@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowUpRight, Briefcase, FileText, MessageSquare, Sparkles, X } from 'lucide-react'
+import { ArrowUpRight, Briefcase, FileText, MessageSquare, X } from 'lucide-react'
 import { useConnection } from '../lib/useConnection'
 import { cx, formatCompact, statusTone } from '../lib/format'
 import { Badge, EmptyState, ErrorState, Skeleton } from './primitives'
@@ -148,22 +148,22 @@ export default function AgentDrawer({ open, request, routeDealId, onClose }) {
   return (
     <div className="fixed inset-0 z-[65] flex justify-end" role="dialog" aria-modal="true" aria-label="Ask DealMind">
       <div
-        className="animate-fade-in fixed inset-0 backdrop-blur-[2px]"
+        className="fixed inset-0 backdrop-blur-[2px]"
         style={{ backgroundColor: 'var(--dm-scrim)' }}
         onClick={onClose}
       />
-      <aside className="animate-fade-up relative z-10 flex h-dvh w-full max-w-[560px] flex-col border-l border-line-2 bg-panel shadow-2xl">
+      <aside className="relative z-10 flex h-dvh w-full max-w-[560px] flex-col border-l border-line-2 bg-panel shadow-2xl">
         {/* drawer header */}
         <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3.5 sm:px-5">
           <div className="flex items-center gap-2.5">
             <span className="flex size-8 items-center justify-center rounded-lg border border-brand-border bg-brand-soft">
-              <Sparkles className="size-4 text-brand-2" aria-hidden="true" />
+              <MessageSquare className="size-4 text-brand-2" aria-hidden="true" />
             </span>
             <div>
               <h2 className="font-display text-[15.5px] font-semibold tracking-[-0.015em] text-ink">
                 Ask DealMind
               </h2>
-              <p className="text-[12px] text-ink-3">Deal-scoped Q&amp;A and Meeting Briefings</p>
+              <p className="text-[12px] text-ink-3">Deal-scoped Q&amp;A and Briefs</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -251,7 +251,7 @@ export default function AgentDrawer({ open, request, routeDealId, onClose }) {
                   )}
                 >
                   <FileText className="size-3.5" aria-hidden="true" />
-                  Meeting Briefing
+                  Brief
                 </button>
               </div>
               <Badge tone={statusTone(dealSummary.status)} dot>
@@ -310,6 +310,7 @@ export default function AgentDrawer({ open, request, routeDealId, onClose }) {
               <BriefingPanel
                 embedded
                 deal={selectedDeal}
+                interactions={selectedDeal.interactions ?? []}
                 briefing={activeBriefing.data}
                 status={activeBriefing.status}
                 error={activeBriefing.error}
@@ -324,6 +325,7 @@ export default function AgentDrawer({ open, request, routeDealId, onClose }) {
               embedded
               dealId={selectedDeal.id}
               company={selectedDeal.company}
+              interactions={selectedDeal.interactions ?? []}
               interactionCount={selectedDeal.interactions?.length ?? 0}
               suggestedQuestions={activeBriefing.data?.suggestedQuestions ?? []}
               question={pendingQuestion}

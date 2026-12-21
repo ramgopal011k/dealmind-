@@ -219,6 +219,7 @@ const normalizeConcern = (raw = {}) => ({
   id: String(first(raw, 'id', '_id') ?? ''),
   label: first(raw, 'label', 'title', 'concern', 'text') ?? '',
   detail: first(raw, 'detail', 'description', 'summary') ?? '',
+  quote: first(raw, 'quote', 'verbatim_quote', 'snippet') ?? '',
   category: first(raw, 'category', 'type') ?? 'general',
   severity: (first(raw, 'severity', 'level') ?? 'medium').toLowerCase(),
   status: (first(raw, 'status') ?? 'open').toLowerCase(),
@@ -229,6 +230,7 @@ const normalizeConcern = (raw = {}) => ({
 const normalizeObjection = (raw = {}) => ({
   id: String(first(raw, 'id', '_id') ?? ''),
   label: first(raw, 'label', 'title', 'objection', 'text') ?? '',
+  quote: first(raw, 'quote', 'verbatim_quote', 'snippet') ?? '',
   status: (first(raw, 'status') ?? 'open').toLowerCase(),
   raisedAt: first(raw, 'raisedAt', 'raised_at', 'created_at') ?? null,
   owner: first(raw, 'owner', 'owner_name') ?? '',
@@ -259,6 +261,7 @@ export function normalizeBriefing(raw = {}) {
             detail: first(c, 'detail', 'description') ?? '',
             severity: first(c, 'severity') ?? 'medium',
             status: first(c, 'status') ?? 'open',
+            quote: first(c, 'quote', 'verbatim_quote', 'snippet') ?? '',
             sourceInteractionIds: first(c, 'sourceInteractionIds', 'source_interaction_ids') ?? [],
           },
     ),
@@ -271,6 +274,7 @@ export function normalizeBriefing(raw = {}) {
           ? { label: o, sourceInteractionIds: [] }
           : {
               label: first(o, 'label', 'title', 'objection') ?? '',
+              quote: first(o, 'quote', 'verbatim_quote', 'snippet') ?? '',
               sourceInteractionIds: first(o, 'sourceInteractionIds', 'source_interaction_ids') ?? [],
             },
     ),

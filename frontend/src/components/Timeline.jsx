@@ -144,19 +144,30 @@ function Composer({ dealId, onSaved }) {
   )
 }
 
-export default function Timeline({ dealId, interactions = [], highlightId, highlightKey, onSaved }) {
-  const [flash, setFlash] = useState(null)
+export default function Timeline({
+  dealId,
+  interactions = [],
+  highlightId,
+  highlightKey,
+  onSaved,
+  onDismissHighlight,
+}) {
+  const [dismissedKey, setDismissedKey] = useState(null)
   const itemRefs = useRef(new Map())
+  const activeHighlight =
+    highlightId && dismissedKey !== (highlightKey ?? highlightId) ? highlightId : null
 
   useEffect(() => {
     if (!highlightId) return
     const node = itemRefs.current.get(highlightId)
     if (!node) return
     node.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    setFlash(highlightId)
-    const t = setTimeout(() => setFlash(null), 1800)
-    return () => clearTimeout(t)
   }, [highlightId, highlightKey])
+
+  const dismissHighlight = () => {
+    setDismissedKey(highlightKey ?? highlightId)
+    onDismissHighlight?.()
+  }
 
   const sorted = [...interactions].sort((a, b) => new Date(b.date) - new Date(a.date))
   const synced = sorted.filter((i) => i.memoryStatus === 'synced').length
@@ -195,7 +206,7 @@ export default function Timeline({ dealId, interactions = [], highlightId, highl
           {sorted.map((item) => {
             const meta = TYPE_META[item.type] ?? TYPE_META.note
             const Icon = meta.icon
-            const isFlash = flash === item.id
+            const isFlash = activeHighlight === item.id
             return (
               <li
                 key={item.id}
@@ -234,6 +245,19 @@ export default function Timeline({ dealId, interactions = [], highlightId, highl
                     </div>
                     <span className="font-mono text-[11.5px] text-ink-3">{item.id}</span>
                   </div>
+
+                  {isFlash && (
+                    <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-mark-border bg-panel px-3 py-1.5">
+                      <span className="text-[12px] font-medium text-ink">Cited interaction</span>
+                      <button
+                        type="button"
+                        onClick={dismissHighlight}
+                        className="text-[12px] font-medium text-brand-2 hover:underline"
+                      >
+                        Dismiss highlight
+                      </button>
+                    </div>
+                  )}
 
                   <p className="mt-2.5 text-[13.5px] leading-[1.65] whitespace-pre-line text-ink-2">{item.content}</p>
 

@@ -1,5 +1,6 @@
 import { render } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { InteractionViewerProvider } from '../components/Quote'
 import { ToastProvider } from '../components/primitives'
 import { WorkspaceContext } from '../lib/useConnection'
 import { ThemeProvider } from '../lib/useTheme'
@@ -67,7 +68,9 @@ export function renderWithProviders(ui, { route = '/', workspace = createTestWor
       <ThemeProvider>
         <MemoryRouter initialEntries={[route]}>
           <ToastProvider>
-            <WorkspaceContext.Provider value={workspace}>{content}</WorkspaceContext.Provider>
+            <InteractionViewerProvider>
+              <WorkspaceContext.Provider value={workspace}>{content}</WorkspaceContext.Provider>
+            </InteractionViewerProvider>
           </ToastProvider>
         </MemoryRouter>
       </ThemeProvider>,

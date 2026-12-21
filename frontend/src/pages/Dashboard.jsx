@@ -278,7 +278,7 @@ export default function Dashboard() {
                 <EmptyState
                   icon={Building2}
                   title="No deals yet"
-                  description="Create your first deal to capture interactions, concerns, and meeting briefings."
+                  description="Create your first deal to capture interactions, concerns, and Briefs."
                   action={
                     <button type="button" className="btn btn-primary" onClick={() => navigate(path('/deals?new=1'))}>
                       <Plus className="size-4" />

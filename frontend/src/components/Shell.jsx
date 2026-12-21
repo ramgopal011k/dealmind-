@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   Bell,
+  BrainCircuit,
   ChevronRight,
   CircleAlert,
   Command,
@@ -10,46 +11,27 @@ import {
   LogIn,
   LogOut,
   Menu,
+  MessageSquare,
   Plus,
   Search,
   Settings,
-  Sparkles,
   Users,
   X,
 } from 'lucide-react'
 import { cx, formatCompact, formatRelative, initials, statusTone } from '../lib/format'
 import { AgentDrawerContext, useConnection } from '../lib/useConnection'
 import { resetDemoData } from '../services/demo'
+import BrandMark from './BrandMark'
 import { Avatar, Badge, useToast } from './primitives'
 import { ThemeDropdown } from './ThemeSwitcher'
 import AgentDrawer from './AgentDrawer'
 
-/* -------------------------------------------------------------------- logo */
-
-function LogoMark({ size = 30 }) {
-  return (
-    <span
-      className="relative inline-flex shrink-0 items-center justify-center rounded-[9px] border border-brand-border bg-brand-soft"
-      style={{ width: size, height: size }}
-      aria-hidden="true"
-    >
-      <svg viewBox="0 0 24 24" width={size * 0.6} height={size * 0.6} fill="none">
-        <path
-          d="M6 18V6h5.1c4 0 6.4 2.3 6.4 6s-2.4 6-6.4 6H6Z"
-          stroke="var(--dm-brand-2)"
-          strokeWidth="2"
-          strokeLinejoin="round"
-        />
-        <path d="M20 6v12" stroke="var(--dm-brand)" strokeWidth="2" strokeLinecap="round" />
-      </svg>
-    </span>
-  )
-}
+/* -------------------------------------------------------------------- nav */
 
 const NAV = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/deals', label: 'Deals', icon: Users },
-  { to: '/intelligence', label: 'AI Intelligence', icon: Sparkles },
+  { to: '/intelligence', label: 'AI Intelligence', icon: BrainCircuit },
 ]
 
 /* ----------------------------------------------------------------- sidebar */
@@ -61,7 +43,7 @@ function SidebarContent({ onNavigate }) {
     <div className="flex h-full flex-col">
       <div className="flex h-16 items-center px-4">
         <Link to={path('/')} onClick={onNavigate} className="group flex items-center gap-2.5 rounded-lg">
-          <LogoMark />
+          <BrandMark />
           <span className="font-display text-[17px] font-bold tracking-[-0.025em] text-ink">DealMind</span>
         </Link>
       </div>
@@ -243,7 +225,7 @@ function GlobalSearch() {
       </form>
 
       {open && (
-        <div className="popover animate-fade-up absolute top-11 left-0 z-50 w-full overflow-hidden">
+        <div className="popover absolute top-11 left-0 z-50 w-full overflow-hidden">
           <div className="flex items-center justify-between border-b border-line px-3.5 py-2.5">
             <span className="eyebrow">{query ? 'Results' : 'Recently active'}</span>
             <span className="text-[12px] text-ink-3">{loading ? 'Loading…' : `${results.length} deals`}</span>
@@ -329,7 +311,7 @@ function Notifications() {
         <Bell className="size-[18px]" />
       </button>
       {open && (
-        <div className="popover animate-fade-up absolute right-0 z-50 mt-2 w-80 overflow-hidden">
+        <div className="popover absolute right-0 z-50 mt-2 w-80 overflow-hidden">
           <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
             <span className="eyebrow">Notifications</span>
             <span className="text-[12px] text-ink-3">Not connected</span>
@@ -400,7 +382,7 @@ function UserMenu() {
         <Avatar name={account.full_name} size={31} />
       </button>
       {open && (
-        <div className="popover animate-fade-up absolute right-0 z-50 mt-2 w-64 overflow-hidden">
+        <div className="popover absolute right-0 z-50 mt-2 w-64 overflow-hidden">
           <div className="flex items-center gap-3 border-b border-line px-4 py-3.5">
             <Avatar name={account.full_name} size={36} />
             <div className="min-w-0">
@@ -496,7 +478,7 @@ function Topbar({ onOpenMenu, onOpenAgent, title }) {
             aria-label="Open Ask DealMind"
             title="Ask DealMind (⌘J)"
           >
-            <Sparkles className="size-4" aria-hidden="true" />
+            <MessageSquare className="size-4" aria-hidden="true" />
             <span className="hidden md:inline">Ask DealMind</span>
             <kbd className="hidden rounded border border-brand-border/60 bg-panel/60 px-1 py-0.5 font-mono text-[10.5px] font-medium text-brand-2 xl:inline">
               ⌘J
@@ -604,11 +586,11 @@ export default function Shell() {
         {menuOpen && (
           <div className="fixed inset-0 z-[60] lg:hidden">
             <div
-              className="animate-fade-in fixed inset-0 backdrop-blur-[2px]"
+              className="fixed inset-0 backdrop-blur-[2px]"
               style={{ backgroundColor: 'var(--dm-scrim)' }}
               onClick={() => setMenuOpen(false)}
             />
-            <div className="animate-fade-up absolute inset-y-0 left-0 w-[272px] border-r border-line-2 bg-surface">
+            <div className="absolute inset-y-0 left-0 w-[272px] border-r border-line-2 bg-surface">
               <button
                 type="button"
                 onClick={() => setMenuOpen(false)}
@@ -635,7 +617,7 @@ export default function Shell() {
                 DealMind
               </span>
               <span className="text-line-2">·</span>
-              <span>Meeting briefings and answers cite recorded interactions. Verify before external use.</span>
+              <span>Briefs and answers cite recorded interactions. Verify before external use.</span>
             </div>
           </footer>
         </div>

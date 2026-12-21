@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertTriangle, ArrowUp, RotateCcw, Sparkles } from 'lucide-react'
+import { AlertTriangle, ArrowUp, MessageSquare, RotateCcw } from 'lucide-react'
 import { useConnection } from '../lib/useConnection'
 import { cx } from '../lib/format'
 import { CiteChip } from './Cite'
+import { Quote } from './Quote'
 
 const DEFAULT_QUESTIONS = [
   'What did this customer say about security?',
@@ -42,6 +43,7 @@ function AnswerBody({ text }) {
 export default function AskPanel({
   dealId,
   company,
+  interactions = [],
   interactionCount = 0,
   suggestedQuestions = [],
   question,
@@ -50,6 +52,7 @@ export default function AskPanel({
   embedded = false,
 }) {
   const { isDemo, api: { askDealMind } } = useConnection()
+  const interactionMap = new Map(interactions.map((item) => [item.id, item]))
   const buildIntro = (count, name) =>
     `I have read ${count} interaction${count === 1 ? '' : 's'} on ${name}. Ask about security, timing, objections, or next steps — every answer cites the exact Interaction it came from.`
   const [messages, setMessages] = useState(() => [
@@ -144,7 +147,7 @@ export default function AskPanel({
       <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-3.5">
         <div className="flex items-center gap-2.5">
           <span className="flex size-8 items-center justify-center rounded-lg border border-brand-border bg-brand-soft">
-            <Sparkles className="size-4 text-brand-2" />
+            <MessageSquare className="size-4 text-brand-2" aria-hidden="true" />
           </span>
           <div>
             <h2 className="font-display text-[15px] font-semibold text-ink">Ask DealMind</h2>
@@ -194,7 +197,7 @@ export default function AskPanel({
                 {m.error ? (
                   <AlertTriangle className="size-3.5 text-bad-ink" />
                 ) : (
-                  <Sparkles className="size-3.5 text-brand-2" />
+                  <MessageSquare className="size-3.5 text-brand-2" aria-hidden="true" />
                 )}
               </span>
               <div className="min-w-0 flex-1">
@@ -215,14 +218,25 @@ export default function AskPanel({
                     </button>
                   )}
                   {m.evidence?.length > 0 && (
-                    <div className="mt-3 space-y-1.5 border-t border-line pt-2.5">
+                    <div className="mt-3 space-y-2 border-t border-line pt-2.5">
                       <p className="eyebrow">Citations</p>
-                      {m.evidence.map((e, i) => (
-                        <div key={`${e.interactionId}-${i}`} className="flex items-start gap-2">
-                          <CiteChip id={e.interactionId} onClick={onCite} />
-                          <p className="line-clamp-2 flex-1 text-[12px] leading-snug text-ink-3">{e.snippet}</p>
-                        </div>
-                      ))}
+                      {m.evidence.map((e, i) =>
+                        e.snippet ? (
+                          <Quote
+                            key={`${e.interactionId}-${i}`}
+                            quote={e.snippet}
+                            interactionId={e.interactionId}
+                            interaction={interactionMap.get(e.interactionId)}
+                            type={e.type}
+                            date={e.date}
+                            onClick={onCite}
+                          />
+                        ) : (
+                          <div key={`${e.interactionId}-${i}`} className="flex items-start gap-2">
+                            <CiteChip id={e.interactionId} onClick={onCite} />
+                          </div>
+                        ),
+                      )}
                     </div>
                   )}
                 </div>
@@ -240,7 +254,7 @@ export default function AskPanel({
         {busy && (
           <div className="flex gap-2.5">
             <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md border border-brand-border bg-brand-soft">
-              <Sparkles className="size-3.5 animate-pulse text-brand-2" />
+              <MessageSquare className="size-3.5 text-brand-2" aria-hidden="true" />
             </span>
             <div className="flex items-center gap-1.5 rounded-xl border border-line bg-inset px-3.5 py-3">
               {[0, 1, 2].map((i) => (
