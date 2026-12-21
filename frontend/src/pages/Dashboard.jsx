@@ -412,9 +412,9 @@ export default function Dashboard() {
                         )}
                         {deal.reasons?.length > 0 && (
                           <div className="mt-2 flex flex-wrap gap-1.5">
-                            {deal.reasons.slice(0, 2).map((reason) => (
+                            {deal.reasons.slice(0, 2).map((reason, index) => (
                               <span
-                                key={reason}
+                                key={`${reason}-${index}`}
                                 className="rounded-md border border-bad-border bg-bad-soft px-2 py-0.5 text-[11.5px] font-medium text-bad-ink"
                               >
                                 {reason}

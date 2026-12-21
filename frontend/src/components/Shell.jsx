@@ -169,6 +169,10 @@ function GlobalSearch() {
 
   useEffect(() => {
     const onKey = (e) => {
+      if (e.key === 'Escape' && open) {
+        setOpen(false)
+        return
+      }
       const tag = document.activeElement?.tagName
       const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
       if ((e.key === 'k' && (e.metaKey || e.ctrlKey)) || (e.key === '/' && !typing)) {
@@ -185,7 +189,7 @@ function GlobalSearch() {
       document.removeEventListener('keydown', onKey)
       document.removeEventListener('mousedown', onClick)
     }
-  }, [])
+  }, [open])
 
   const load = async () => {
     if (loading) return
@@ -228,7 +232,6 @@ function GlobalSearch() {
               setQuery(e.target.value)
               setOpen(true)
             }}
-            onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}
             placeholder="Search deals, companies…"
             aria-label="Search deals"
             className="h-9 w-full rounded-lg border border-line bg-inset pr-14 pl-9 text-[13.5px] text-ink placeholder:text-ink-3 transition-colors hover:border-line-2 focus:border-brand focus:bg-panel focus:outline-none"
@@ -576,6 +579,15 @@ export default function Shell() {
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [])
+
+  useEffect(() => {
+    if (!menuOpen) return
+    const onKey = (e) => {
+      if (e.key === 'Escape') setMenuOpen(false)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [menuOpen])
 
   useEffect(() => {
     setMenuOpen(false)
