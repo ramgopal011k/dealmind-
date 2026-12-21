@@ -98,9 +98,13 @@ export default function BriefingPanel({
 }) {
   const loading = status === 'loading'
   const risk = RISK[(briefing?.riskLevel || '').toLowerCase()]
-  const hasBriefing = status === 'success' && briefing
+  const hasBriefing = Boolean(briefing)
   const interactionList = interactions ?? deal?.interactions ?? []
   const interactionMap = new Map(interactionList.map((item) => [item.id, item]))
+  const briefStatus = briefing?.status ?? 'ready'
+  const isUpdating = loading || briefStatus === 'updating'
+  const isStale = Boolean(briefing?.isStale || briefStatus === 'stale')
+  const isDeterministic = briefing?.generationMode === 'deterministic'
 
   return (
     <section className={cx('relative overflow-hidden', embedded ? 'bg-panel' : 'card')} aria-label="Brief">
@@ -118,7 +122,20 @@ export default function BriefingPanel({
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {hasBriefing && isUpdating && (
+            <Badge tone="brand" dot>
+              Updating…
+            </Badge>
+          )}
+          {hasBriefing && !isUpdating && isStale && (
+            <Badge tone="warn" dot>
+              Stale
+            </Badge>
+          )}
+          {hasBriefing && isDeterministic && (
+            <Badge tone="neutral">Deterministic fallback</Badge>
+          )}
           {hasBriefing && risk && (
             <Badge tone={risk.tone} dot>
               {risk.label}
@@ -127,19 +144,19 @@ export default function BriefingPanel({
           {hasBriefing && (
             <button type="button" onClick={onGenerate} disabled={loading} className="btn btn-ghost h-8 px-2.5 text-[12.5px]">
               <RefreshCw className={cx('size-3.5', loading && 'animate-spin')} />
-              Regenerate
+              Refresh
             </button>
           )}
         </div>
       </header>
 
-      {status === 'error' ? (
+      {status === 'error' && !hasBriefing ? (
         <ErrorState
           title="Briefing could not be generated"
           message={error?.message || 'The AI service did not respond.'}
           onRetry={onGenerate}
         />
-      ) : loading ? (
+      ) : loading && !hasBriefing ? (
         <Generating count={deal.interactions?.length ?? 0} />
       ) : !hasBriefing ? (
         <div className="relative px-6 py-10 text-center">

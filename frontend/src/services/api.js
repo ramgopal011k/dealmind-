@@ -299,6 +299,9 @@ export function normalizeBriefing(raw = {}) {
   const r = raw.briefing ?? raw.data ?? raw
   return {
     generatedAt: first(r, 'generatedAt', 'generated_at') ?? new Date().toISOString(),
+    generationMode: first(r, 'generationMode', 'generation_mode') ?? 'ai',
+    status: first(r, 'status') ?? 'ready',
+    isStale: Boolean(first(r, 'isStale', 'is_stale') ?? false),
     riskLevel: first(r, 'riskLevel', 'risk_level') ?? null,
     headline: first(r, 'headline', 'title', 'summary') ?? '',
     customerOverview: first(r, 'customerOverview', 'customer_overview', 'overview') ?? '',
@@ -473,6 +476,11 @@ export function workspaceApi(userId) {
     return normalizeInteraction(data.interaction ?? data.data ?? data)
   }
 
+  async function getBrief(dealId) {
+    const data = await call(`/api/deals/${encodeURIComponent(dealId)}/brief`)
+    return normalizeBriefing(data)
+  }
+
   async function generateBriefing(dealId) {
     const data = await call(`/api/deals/${encodeURIComponent(dealId)}/briefing`, { method: 'POST' })
     return normalizeBriefing(data)
@@ -515,6 +523,7 @@ export function workspaceApi(userId) {
     updateObjection,
     getInteractions,
     addInteraction,
+    getBrief,
     generateBriefing,
     askDealMind,
     getIntelligence,

@@ -15,14 +15,14 @@ function pickDefaultDeal(deals = [], preferredId = null) {
 }
 
 export default function AgentDrawer({ open, request, routeDealId, onClose }) {
-  const { path, api: { getDeals, getDeal, generateBriefing } } = useConnection()
+  const { path, api: { getDeals, getDeal, getBrief, generateBriefing } } = useConnection()
   const navigate = useNavigate()
 
   const [dealsState, setDealsState] = useState({ status: 'idle', data: [], error: null })
   const [selectedId, setSelectedId] = useState('')
   const [tab, setTab] = useState('ask')
   const [detailState, setDetailState] = useState({ status: 'idle', data: null, error: null })
-  const [briefings, setBriefings] = useState({})
+  const [briefState, setBriefState] = useState({ status: 'idle', data: null, error: null })
   const [pendingQuestion, setPendingQuestion] = useState(null)
 
   // Close on Escape and lock body scroll while open.
@@ -100,26 +100,47 @@ export default function AgentDrawer({ open, request, routeDealId, onClose }) {
     }
   }, [open, selectedId, getDeal])
 
+  // Load the saved Brief from the shared backend endpoint whenever the drawer or deal changes.
+  useEffect(() => {
+    if (!open || !selectedId) return
+    let active = true
+    setBriefState({ status: 'loading', data: null, error: null })
+    getBrief(selectedId)
+      .then((data) => {
+        if (!active) return
+        setBriefState({ status: 'success', data, error: null })
+      })
+      .catch((error) => {
+        if (!active) return
+        setBriefState({ status: 'error', data: null, error })
+      })
+    return () => {
+      active = false
+    }
+  }, [open, selectedId, getBrief])
+
+  useEffect(() => {
+    if (!open || !selectedId) return
+    const onBriefUpdated = (event) => {
+      if (event.detail?.dealId === selectedId && event.detail?.brief) {
+        setBriefState({ status: 'success', data: event.detail.brief, error: null })
+      }
+    }
+    window.addEventListener('dealmind:brief-updated', onBriefUpdated)
+    return () => window.removeEventListener('dealmind:brief-updated', onBriefUpdated)
+  }, [open, selectedId])
+
   const selectedDeal = detailState.data
-  const activeBriefing = briefings[selectedId] ?? { status: 'idle', data: null, error: null }
 
   const handleGenerateBriefing = useCallback(async () => {
     if (!selectedId) return
-    setBriefings((prev) => ({
-      ...prev,
-      [selectedId]: { status: 'loading', data: prev[selectedId]?.data ?? null, error: null },
-    }))
+    setBriefState((prev) => ({ status: 'loading', data: prev.data, error: null }))
     try {
       const data = await generateBriefing(selectedId)
-      setBriefings((prev) => ({
-        ...prev,
-        [selectedId]: { status: 'success', data, error: null },
-      }))
+      setBriefState({ status: 'success', data, error: null })
+      window.dispatchEvent(new CustomEvent('dealmind:brief-updated', { detail: { dealId: selectedId, brief: data } }))
     } catch (error) {
-      setBriefings((prev) => ({
-        ...prev,
-        [selectedId]: { status: 'error', data: null, error },
-      }))
+      setBriefState((prev) => ({ status: prev.data ? 'success' : 'error', data: prev.data, error }))
     }
   }, [selectedId, generateBriefing])
 
@@ -311,9 +332,9 @@ export default function AgentDrawer({ open, request, routeDealId, onClose }) {
                 embedded
                 deal={selectedDeal}
                 interactions={selectedDeal.interactions ?? []}
-                briefing={activeBriefing.data}
-                status={activeBriefing.status}
-                error={activeBriefing.error}
+                briefing={briefState.data}
+                status={briefState.status}
+                error={briefState.error}
                 onGenerate={handleGenerateBriefing}
                 onAsk={handleAskFromBriefing}
                 onCite={handleCite}
@@ -327,7 +348,7 @@ export default function AgentDrawer({ open, request, routeDealId, onClose }) {
               company={selectedDeal.company}
               interactions={selectedDeal.interactions ?? []}
               interactionCount={selectedDeal.interactions?.length ?? 0}
-              suggestedQuestions={activeBriefing.data?.suggestedQuestions ?? []}
+              suggestedQuestions={briefState.data?.suggestedQuestions ?? []}
               question={pendingQuestion}
               onQuestionHandled={() => setPendingQuestion(null)}
               onCite={handleCite}

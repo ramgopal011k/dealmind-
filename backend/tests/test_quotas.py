@@ -142,6 +142,7 @@ def test_ask_quota_blocks_request_over_limit_without_calling_groq(settings, groq
     with account_client(configured, alice) as client:
         deal = post_deal(client)
         post_note(client, deal["id"], "Buyer confirmed SOC 2 review is required.")
+        groq_counter.clear()
 
         first = client.post(f"/api/deals/{deal['id']}/ask", json={"question": "What about SOC 2?"})
         second = client.post(f"/api/deals/{deal['id']}/ask", json={"question": "What about security?"})
@@ -187,8 +188,9 @@ def test_brief_buckets_and_ask_are_tracked_independently(settings, groq_counter)
         post_note(client, deal["id"], "Buyer requested an updated pricing sheet.")
         ws_db = WorkspaceDatabase(client.app.state.database, TEST_WORKSPACE)
         limits = QuotaLimits.from_settings(configured)
+        groq_counter.clear()
 
-        consume_quota(ws_db, alice.id, "auto_brief", limits.auto_brief)
+        # post_note already consumed the 1 allowed auto_brief slot in background.
         with pytest.raises(AIQuotaExceeded) as exc_info:
             consume_quota(ws_db, alice.id, "auto_brief", limits.auto_brief)
         assert exc_info.value.bucket == "auto_brief"
@@ -200,11 +202,13 @@ def test_brief_buckets_and_ask_are_tracked_independently(settings, groq_counter)
         manual_1 = client.post(f"/api/deals/{deal['id']}/briefing")
         manual_2 = client.post(f"/api/deals/{deal['id']}/briefing")
         assert manual_1.status_code == manual_2.status_code == 200
+        assert manual_1.json()["generation_mode"] == "ai"
+        assert manual_2.json()["generation_mode"] == "ai"
+        # Exhausting manual_brief falls back to deterministic brief without calling Groq.
         manual_3 = client.post(f"/api/deals/{deal['id']}/briefing")
-        assert manual_3.status_code == 429
-        assert manual_3.json()["bucket"] == "manual_brief"
-        assert manual_3.json()["limit"] == 2
-        assert int(manual_3.headers["Retry-After"]) >= 1
+        assert manual_3.status_code == 200
+        assert manual_3.json()["generation_mode"] == "deterministic"
+        assert manual_3.json()["status"] == "ready"
 
         ask_res = client.post(f"/api/deals/{deal['id']}/ask", json={"question": "Any pricing note?"})
         assert ask_res.status_code == 200
@@ -216,7 +220,6 @@ def test_brief_buckets_and_ask_are_tracked_independently(settings, groq_counter)
         assert usage["manual_brief_count"] == 2
         assert usage["limits"] == {"ask": 2, "auto_brief": 1, "manual_brief": 2}
         assert usage["remaining"] == {"ask": 1, "auto_brief": 0, "manual_brief": 0}
-        assert usage["resets_at"] == manual_3.json()["resets_at"]
 
 
 def test_quotas_are_independent_per_user_within_same_workspace(settings, groq_counter):
@@ -230,6 +233,7 @@ def test_quotas_are_independent_per_user_within_same_workspace(settings, groq_co
     with account_client(configured, alice) as alice_client:
         deal = post_deal(alice_client)
         post_note(alice_client, deal["id"], "Buyer wants SSO enabled.")
+        groq_counter.clear()
         assert alice_client.post(f"/api/deals/{deal['id']}/ask", json={"question": "SSO?"}).status_code == 200
         assert alice_client.post(f"/api/deals/{deal['id']}/ask", json={"question": "Again?"}).status_code == 429
 
@@ -250,6 +254,7 @@ def test_quotas_persist_across_app_restarts(settings, groq_counter):
     with account_client(configured, alice) as first_app:
         deal = post_deal(first_app)
         post_note(first_app, deal["id"], "Buyer asked about uptime SLA.")
+        groq_counter.clear()
         assert first_app.post(f"/api/deals/{deal['id']}/ask", json={"question": "SLA?"}).status_code == 200
 
     with account_client(configured, alice) as restarted_app:
@@ -275,13 +280,15 @@ def test_interaction_saves_succeed_even_when_all_quotas_exhausted(settings, groq
         post_note(client, deal["id"], "Initial discovery call note.")
         ws_db = WorkspaceDatabase(client.app.state.database, TEST_WORKSPACE)
         limits = QuotaLimits.from_settings(configured)
-        consume_quota(ws_db, alice.id, "auto_brief", limits.auto_brief)
+        # post_note already consumed the 1 allowed auto_brief slot.
         assert client.post(f"/api/deals/{deal['id']}/ask", json={"question": "Summary?"}).status_code == 200
         assert client.post(f"/api/deals/{deal['id']}/briefing").status_code == 200
 
-        # All three buckets exhausted
+        # All three buckets exhausted: ask returns 429, manual brief falls back cleanly.
         assert client.post(f"/api/deals/{deal['id']}/ask", json={"question": "Blocked?"}).status_code == 429
-        assert client.post(f"/api/deals/{deal['id']}/briefing").status_code == 429
+        fallback_brief = client.post(f"/api/deals/{deal['id']}/briefing")
+        assert fallback_brief.status_code == 200
+        assert fallback_brief.json()["generation_mode"] == "deterministic"
         with pytest.raises(AIQuotaExceeded):
             consume_quota(ws_db, alice.id, "auto_brief", limits.auto_brief)
 

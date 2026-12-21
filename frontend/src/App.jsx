@@ -30,6 +30,7 @@ const demoWorkspace = {
     updateConcern: demo.updateConcern,
     updateObjection: demo.updateObjection,
     addInteraction: demo.addInteraction,
+    getBrief: demo.getBrief,
     generateBriefing: demo.briefing,
     askDealMind: demo.ask,
     getIntelligence: demo.intelligence,

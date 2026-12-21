@@ -84,23 +84,47 @@ describe('DealDetail state reset and citation highlight cleanup', () => {
     vi.useRealTimers()
   })
 
-  it('clears chat, briefing, and draft interaction text when switching directly from Deal A to Deal B', async () => {
+  it('renders saved Brief immediately on open and clears chat, brief, and draft interaction text when switching deals', async () => {
     const user = userEvent.setup()
+    const getBrief = vi.fn(async (id) =>
+      id === 'deal-a'
+        ? {
+            generatedAt: '2026-12-12T10:00:00Z',
+            generationMode: 'ai',
+            status: 'ready',
+            isStale: false,
+            riskLevel: 'high',
+            headline: 'Acme security blocker active',
+            customerOverview: 'Acme needs SOC2 proof.',
+            previousConcerns: [],
+            recentDevelopments: [],
+            unresolvedObjections: [],
+            suggestedQuestions: [],
+            recommendations: [],
+            references: [],
+          }
+        : {
+            generatedAt: '2026-12-12T11:00:00Z',
+            generationMode: 'deterministic',
+            status: 'ready',
+            isStale: false,
+            riskLevel: 'low',
+            headline: 'Northwind Q1 pilot aligned',
+            customerOverview: 'Stakeholders aligned on Q1 pilot scope.',
+            previousConcerns: [],
+            recentDevelopments: [],
+            unresolvedObjections: [],
+            suggestedQuestions: [],
+            recommendations: [],
+            references: [],
+          },
+    )
+    const generateBriefing = vi.fn()
     const workspace = createTestWorkspace({
       api: {
         getDeal: async (id) => (id === 'deal-a' ? DEAL_A : DEAL_B),
-        generateBriefing: async () => ({
-          generatedAt: '2026-12-12T10:00:00Z',
-          riskLevel: 'high',
-          headline: 'Acme security blocker active',
-          customerOverview: 'Acme needs SOC2 proof.',
-          previousConcerns: [],
-          recentDevelopments: [],
-          unresolvedObjections: [],
-          suggestedQuestions: [],
-          recommendations: [],
-          references: [],
-        }),
+        getBrief,
+        generateBriefing,
         askDealMind: async () => ({
           answer: 'Acme asked for SOC2 report during the security review call.',
           evidence: [],
@@ -117,9 +141,10 @@ describe('DealDetail state reset and citation highlight cleanup', () => {
 
     expect(await screen.findByRole('heading', { name: 'Acme Corp' })).toBeInTheDocument()
 
-    // Populate briefing on Deal A
-    await user.click(screen.getByRole('button', { name: /generate.*briefing/i }))
+    // Saved Brief displays immediately with zero click required and zero manual generation calls
     expect(await screen.findByText('Acme security blocker active')).toBeInTheDocument()
+    expect(getBrief).toHaveBeenCalledWith('deal-a')
+    expect(generateBriefing).not.toHaveBeenCalled()
 
     // Populate Ask DealMind chat on Deal A
     const askInput = screen.getByLabelText('Ask DealMind a question')
@@ -137,6 +162,8 @@ describe('DealDetail state reset and citation highlight cleanup', () => {
     expect(await screen.findByRole('heading', { name: 'Northwind Traders' })).toBeInTheDocument()
 
     expect(screen.queryByText('Acme security blocker active')).not.toBeInTheDocument()
+    expect(await screen.findByText('Northwind Q1 pilot aligned')).toBeInTheDocument()
+    expect(screen.getByText('Deterministic fallback')).toBeInTheDocument()
     expect(screen.queryByText('Acme asked for SOC2 report during the security review call.')).not.toBeInTheDocument()
     expect(screen.getByLabelText('New interaction note')).toHaveValue('')
   })
