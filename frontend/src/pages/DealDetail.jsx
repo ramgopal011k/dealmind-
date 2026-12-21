@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useLocation, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
   Building2,
@@ -196,6 +196,7 @@ export default function DealDetail() {
 function DealWorkspace({ id }) {
   const { isDemo, mode, path, api: { generateBriefing, getDeal } } = useConnection()
   const location = useLocation()
+  const navigate = useNavigate()
   const { status, data: deal, error, reload } = useAsync(() => getDeal(id), [id, mode])
   const [briefing, setBriefing] = useState({ status: 'idle', data: null, error: null })
   const [highlight, setHighlight] = useState({ id: null, key: 0 })
@@ -212,9 +213,16 @@ function DealWorkspace({ id }) {
     const timer = setTimeout(() => {
       setHighlight({ id: citeId, key: location.state?.citeKey ?? Date.now() })
       document.getElementById('timeline')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      const nextState = { ...location.state }
+      delete nextState.citeId
+      delete nextState.citeKey
+      navigate(`${location.pathname}${location.search}${location.hash}`, {
+        replace: true,
+        state: Object.keys(nextState).length ? nextState : null,
+      })
     }, 120)
     return () => clearTimeout(timer)
-  }, [location.state?.citeId, location.state?.citeKey, deal])
+  }, [location, navigate, deal])
 
   const ask = useCallback((text) => {
     if (!text) return

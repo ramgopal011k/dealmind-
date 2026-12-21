@@ -1,0 +1,78 @@
+import { render } from '@testing-library/react'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { ToastProvider } from '../components/primitives'
+import { WorkspaceContext } from '../lib/useConnection'
+import { ThemeProvider } from '../lib/useTheme'
+
+export function createTestWorkspace(overrides = {}) {
+  const apiOverrides = overrides.api ?? {}
+  return {
+    mode: 'live',
+    isDemo: false,
+    account: {
+      workspace_name: 'Acme Workspace',
+      full_name: 'Test Rep',
+      email: 'rep@example.com',
+      role: 'rep',
+      ...(overrides.account ?? {}),
+    },
+    path: (suffix) => suffix,
+    signOut: async () => {},
+    ...overrides,
+    api: {
+      getDashboard: async () => ({
+        metrics: { totalDeals: 0, pipelineValue: 0, atRiskDeals: 0, valueAtRisk: 0, recentActivity: 0, wonValue: 0 },
+        deals: [],
+        priorityDeals: [],
+        interactions: [],
+        pipeline: [],
+      }),
+      getDeals: async () => [],
+      getDeal: async () => null,
+      createDeal: async (d) => ({ id: 'new-1', ...d }),
+      addInteraction: async (_dealId, payload) => ({
+        id: 'int-new',
+        date: new Date().toISOString(),
+        memoryStatus: 'not_configured',
+        ...payload,
+      }),
+      generateBriefing: async () => ({
+        generatedAt: new Date().toISOString(),
+        riskLevel: 'low',
+        headline: 'Brief headline',
+        customerOverview: 'Overview',
+        previousConcerns: [],
+        recentDevelopments: [],
+        unresolvedObjections: [],
+        suggestedQuestions: [],
+        recommendations: [],
+        references: [],
+      }),
+      askDealMind: async () => ({
+        answer: 'Grounded answer.',
+        evidence: [],
+        confidence: 'high',
+      }),
+      getIntelligence: async () => ({ deals: [], concerns: [], objections: [], interactions: [], memorySync: null }),
+      ...apiOverrides,
+    },
+  }
+}
+
+export function renderWithProviders(ui, { route = '/', workspace = createTestWorkspace(), routes = null } = {}) {
+  const content = routes ? <Routes>{routes}</Routes> : ui
+  return {
+    workspace,
+    ...render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={[route]}>
+          <ToastProvider>
+            <WorkspaceContext.Provider value={workspace}>{content}</WorkspaceContext.Provider>
+          </ToastProvider>
+        </MemoryRouter>
+      </ThemeProvider>,
+    ),
+  }
+}
+
+export { Route }

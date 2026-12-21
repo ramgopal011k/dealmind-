@@ -338,9 +338,13 @@ export function workspaceApi(userId) {
       deals,
       priorityDeals:
         'priorityDeals' in data || 'priority_deals' in data
-          ? arr(data, 'priorityDeals', 'priority_deals').map((d) => ({
-              ...normalizeDeal(d),
-              reasons: Array.isArray(d?.reasons) ? d.reasons : [],
+          ? arr(data, 'priorityDeals', 'priority_deals').map((entry) => ({
+              ...normalizeDeal(entry?.deal ?? entry),
+              reasons: Array.isArray(entry?.reasons)
+                ? entry.reasons
+                    .map((r) => (typeof r === 'string' ? r : r?.label ?? ''))
+                    .filter(Boolean)
+                : [],
             }))
           : null,
       interactions: arr(data, 'interactions', 'recentInteractions', 'recent_interactions').map(
