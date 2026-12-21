@@ -559,12 +559,13 @@ function load() {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (raw) {
       cache = JSON.parse(raw)
+      cache.briefs ??= {}
       return cache
     }
   } catch {
     /* ignore corrupt storage */
   }
-  cache = samplePortfolio()
+  cache = { ...samplePortfolio(), briefs: {} }
   save(cache)
   return cache
 }
@@ -579,7 +580,7 @@ function save(next) {
 }
 
 export function resetDemoData() {
-  cache = samplePortfolio()
+  cache = { ...samplePortfolio(), briefs: {} }
   save(cache)
 }
 
@@ -715,12 +716,19 @@ export const demo = {
       tags: body.tags || [],
     }
     db.interactions.unshift(item)
+    if (db.briefs?.[dealId]) {
+      db.briefs[dealId] = {
+        ...db.briefs[dealId],
+        status: 'stale',
+        isStale: true,
+      }
+    }
     save(db)
     return item
   },
 
-  async briefing(dealId) {
-    await delay(900)
+  async getBrief(dealId) {
+    await delay(120)
     const db = load()
     const deal = db.deals.find((d) => d.id === dealId)
     if (!deal) {
@@ -728,7 +736,54 @@ export const demo = {
       err.status = 404
       throw err
     }
-    return buildBriefing(deal, db)
+    const interactions = db.interactions.filter((i) => i.dealId === dealId).sort(byDateDesc)
+    const sourceLatestId = interactions[0]?.id ?? null
+    const sourceCount = interactions.length
+    const existing = db.briefs?.[dealId]
+    if (
+      existing &&
+      existing.sourceLatestId === sourceLatestId &&
+      existing.sourceCount === sourceCount &&
+      existing.status !== 'stale'
+    ) {
+      return existing
+    }
+    const brief = {
+      ...buildBriefing(deal, db),
+      generationMode: 'deterministic',
+      status: 'ready',
+      isStale: false,
+      sourceLatestId,
+      sourceCount,
+    }
+    db.briefs ??= {}
+    db.briefs[dealId] = brief
+    save(db)
+    return brief
+  },
+
+  async briefing(dealId) {
+    await delay(420)
+    const db = load()
+    const deal = db.deals.find((d) => d.id === dealId)
+    if (!deal) {
+      const err = new Error('Deal not found')
+      err.status = 404
+      throw err
+    }
+    const interactions = db.interactions.filter((i) => i.dealId === dealId).sort(byDateDesc)
+    const brief = {
+      ...buildBriefing(deal, db),
+      generationMode: 'deterministic',
+      status: 'ready',
+      isStale: false,
+      sourceLatestId: interactions[0]?.id ?? null,
+      sourceCount: interactions.length,
+    }
+    db.briefs ??= {}
+    db.briefs[dealId] = brief
+    save(db)
+    return brief
   },
 
   async ask(dealId, question) {

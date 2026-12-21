@@ -27,6 +27,7 @@ const demoWorkspace = {
     getDeal: demo.getDeal,
     createDeal: demo.createDeal,
     addInteraction: demo.addInteraction,
+    getBrief: demo.getBrief,
     generateBriefing: demo.briefing,
     askDealMind: demo.ask,
     getIntelligence: demo.intelligence,

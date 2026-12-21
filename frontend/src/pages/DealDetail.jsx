@@ -213,13 +213,50 @@ export default function DealDetail() {
 }
 
 function DealWorkspace({ id }) {
-  const { isDemo, mode, path, api: { generateBriefing, getDeal } } = useConnection()
+  const { isDemo, mode, path, api: { getBrief, generateBriefing, getDeal } } = useConnection()
   const location = useLocation()
   const navigate = useNavigate()
   const { status, data: deal, error, reload } = useAsync(() => getDeal(id), [id, mode])
   const [briefing, setBriefing] = useState({ status: 'idle', data: null, error: null })
   const [highlight, setHighlight] = useState({ id: null, key: 0 })
   const [question, setQuestion] = useState(null)
+
+  const loadBrief = useCallback(async () => {
+    setBriefing((b) => ({ status: b.data ? 'success' : 'loading', data: b.data, error: null }))
+    try {
+      const data = await getBrief(id)
+      setBriefing({ status: 'success', data, error: null })
+    } catch (err) {
+      setBriefing((b) => ({ status: b.data ? 'success' : 'error', data: b.data, error: err }))
+    }
+  }, [id, getBrief])
+
+  useEffect(() => {
+    let active = true
+    setBriefing({ status: 'loading', data: null, error: null })
+    getBrief(id)
+      .then((data) => {
+        if (!active) return
+        setBriefing({ status: 'success', data, error: null })
+      })
+      .catch((err) => {
+        if (!active) return
+        setBriefing({ status: 'error', data: null, error: err })
+      })
+    return () => {
+      active = false
+    }
+  }, [id, mode, getBrief])
+
+  useEffect(() => {
+    const onBriefUpdated = (event) => {
+      if (event.detail?.dealId === id && event.detail?.brief) {
+        setBriefing({ status: 'success', data: event.detail.brief, error: null })
+      }
+    }
+    window.addEventListener('dealmind:brief-updated', onBriefUpdated)
+    return () => window.removeEventListener('dealmind:brief-updated', onBriefUpdated)
+  }, [id])
 
   const cite = useCallback((interactionId) => {
     setHighlight({ id: interactionId, key: Date.now() })
@@ -254,19 +291,21 @@ function DealWorkspace({ id }) {
     try {
       const data = await generateBriefing(id)
       setBriefing({ status: 'success', data, error: null })
+      window.dispatchEvent(new CustomEvent('dealmind:brief-updated', { detail: { dealId: id, brief: data } }))
     } catch (err) {
-      setBriefing({ status: 'error', data: null, error: err })
+      setBriefing((b) => ({ status: b.data ? 'success' : 'error', data: b.data, error: err }))
     }
   }, [id, generateBriefing])
 
   const onSaved = useCallback(
     (saved) => {
       reload()
+      loadBrief()
       if (saved?.id) {
         setTimeout(() => setHighlight({ id: saved.id, key: Date.now() }), 350)
       }
     },
-    [reload],
+    [reload, loadBrief],
   )
 
   if (status === 'error' && error?.status === 404) {
