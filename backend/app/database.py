@@ -276,8 +276,18 @@ class WorkspaceDatabase:
         return bank_id
 
 
-def current_workspace(account: AccountDependency) -> UUID:
+def current_workspace(request: Request, account: AccountDependency) -> UUID:
+    request.state.account = account
     return account.workspace_id
+
+
+def current_account_id(
+    request: Request, workspace_id: Annotated[UUID, Depends(current_workspace)]
+) -> UUID | None:
+    account = getattr(request.state, "account", None)
+    if account is not None and account.workspace_id == workspace_id:
+        return account.id
+    return None
 
 
 def get_database(
