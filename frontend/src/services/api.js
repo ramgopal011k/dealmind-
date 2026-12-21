@@ -14,10 +14,14 @@ function authClient() {
 }
 
 export class ApiError extends Error {
-  constructor(message, status) {
+  constructor(message, status, { resetsAt = null, retryAfter = null, bucket = null, limit = null } = {}) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.resetsAt = resetsAt
+    this.retryAfter = retryAfter
+    this.bucket = bucket
+    this.limit = limit
   }
 }
 
@@ -140,7 +144,34 @@ async function request(path, userId, { method = 'GET', body, timeout = 20000 } =
       cache: 'no-store',
       signal: ctrl.signal,
     })
-    if (!res.ok) throw new ApiError(messages[res.status] || 'DealMind could not complete the request.', res.status)
+    if (!res.ok) {
+      let detail = null
+      let resetsAt = null
+      let retryAfter = null
+      let bucket = null
+      let limit = null
+      if (res.status === 429) {
+        const retryHeader = res.headers?.get?.('Retry-After')
+        if (retryHeader !== null && retryHeader !== undefined && retryHeader !== '') {
+          const parsed = Number(retryHeader)
+          if (Number.isFinite(parsed) && parsed >= 0) retryAfter = Math.ceil(parsed)
+        }
+        try {
+          const payload = await res.json()
+          if (typeof payload?.detail === 'string' && payload.detail.trim()) detail = payload.detail
+          if (typeof payload?.resets_at === 'string' && payload.resets_at.trim()) resetsAt = payload.resets_at
+          if (typeof payload?.bucket === 'string' && payload.bucket.trim()) bucket = payload.bucket
+          if (Number.isFinite(Number(payload?.limit))) limit = Number(payload.limit)
+        } catch {
+          // Non-JSON 429 response; fall back to default copy.
+        }
+      }
+      throw new ApiError(
+        detail || messages[res.status] || 'DealMind could not complete the request.',
+        res.status,
+        { resetsAt, retryAfter, bucket, limit },
+      )
+    }
     return await res.json()
   } catch (error) {
     if (error instanceof ApiError) throw error

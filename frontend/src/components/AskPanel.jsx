@@ -15,6 +15,35 @@ const DEFAULT_QUESTIONS = [
 let seq = 0
 const nextId = () => `m${++seq}`
 
+function formatQuotaResetNotice(resetsAt, retryAfter) {
+  if (resetsAt) {
+    const dt = new Date(resetsAt)
+    if (!Number.isNaN(dt.getTime())) {
+      const utcTime = dt.toLocaleTimeString('en-GB', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+        timeZone: 'UTC',
+      })
+      const utcDate = dt.toLocaleDateString('en-GB', {
+        day: 'numeric',
+        month: 'short',
+        timeZone: 'UTC',
+      })
+      return `Resets at ${utcTime} UTC on ${utcDate}. Saving interactions is unaffected.`
+    }
+  }
+  if (Number.isFinite(retryAfter) && retryAfter > 0) {
+    const minutes = Math.ceil(retryAfter / 60)
+    if (minutes >= 60) {
+      const hours = Math.ceil(minutes / 60)
+      return `Try again in about ${hours} hour${hours === 1 ? '' : 's'}. Saving interactions is unaffected.`
+    }
+    return `Try again in about ${minutes} minute${minutes === 1 ? '' : 's'}. Saving interactions is unaffected.`
+  }
+  return null
+}
+
 function AnswerBody({ text }) {
   const lines = String(text || '').split('\n')
   return (
@@ -97,12 +126,16 @@ export default function AskPanel({
           },
         ])
       } catch (err) {
+        const quotaNotice =
+          err?.status === 429 ? formatQuotaResetNotice(err?.resetsAt, err?.retryAfter) : null
         setMessages((list) => [
           ...list,
           {
             id: nextId(),
             role: 'assistant',
             error: true,
+            quotaExceeded: Boolean(quotaNotice),
+            quotaNotice,
             question: q,
             text: err?.message || 'The assistant could not answer that question.',
           },
@@ -208,7 +241,16 @@ export default function AskPanel({
                   )}
                 >
                   <AnswerBody text={m.text} />
-                  {m.error && m.question && (
+                  {m.error && m.quotaNotice && (
+                    <p
+                      data-testid="quota-reset-notice"
+                      role="status"
+                      className="mt-1.5 text-[12px] font-medium text-bad-ink"
+                    >
+                      {m.quotaNotice}
+                    </p>
+                  )}
+                  {m.error && m.question && !m.quotaExceeded && (
                     <button
                       type="button"
                       onClick={() => ask(m.question)}
