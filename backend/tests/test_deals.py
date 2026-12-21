@@ -146,7 +146,11 @@ def test_portfolio_derives_risk_from_open_blockers_and_matching_resolutions(clie
     post_note(client, deal_id, "The security review has been approved.")
     remaining = client.get(path).json()
     assert remaining["recorded_status"] == "On Track"
-    assert [item["source_interaction_ids"] for item in remaining["objections"]] == [[str(privacy["id"])]]
+    assert [
+        item["source_interaction_ids"]
+        for item in remaining["objections"]
+        if item["status"] == "open"
+    ] == [[str(privacy["id"])]]
     post_note(client, deal_id, "The data residency concern was resolved.")
     cleared = client.get(path).json()
     assert cleared["status"] == cleared["recorded_status"] == "On Track"

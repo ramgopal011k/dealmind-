@@ -31,6 +31,9 @@ export function createTestWorkspace(overrides = {}) {
       getDeals: async () => [],
       getDeal: async () => null,
       createDeal: async (d) => ({ id: 'new-1', ...d }),
+      updateDeal: async (id, d) => ({ id, ...d }),
+      updateConcern: async (_dealId, id, d) => ({ id, ...d }),
+      updateObjection: async (_dealId, id, d) => ({ id, ...d }),
       addInteraction: async (_dealId, payload) => ({
         id: 'int-new',
         date: new Date().toISOString(),

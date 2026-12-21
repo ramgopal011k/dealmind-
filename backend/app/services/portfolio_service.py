@@ -10,6 +10,7 @@ from ..schemas.portfolio import (
     Dashboard, DashboardMetrics, DealDetail, DealPriority, Intelligence, MemoryCounts, PipelineStage,
     PortfolioSignal, RecentInteraction, Signal,
 )
+from ..schemas.signal import ConcernRecord, ObjectionRecord
 from .signal_service import (
     CONCERN, NEGATION, NEGATIVE, OBJECTION, POSTPONEMENT, RESOLUTION, TOPIC,
 )
@@ -81,10 +82,49 @@ def is_closed(deal: Deal) -> bool:
     return deal.stage.lower() in CLOSED_STAGES or deal.status.lower() in {"won", "lost"}
 
 
-def assess_deal(deal: Deal, history: list[Interaction], now: datetime) -> DealDetail:
+def _to_signal(record: ConcernRecord | ObjectionRecord) -> Signal:
+    source_id = str(record.source_interaction_id)
+    return Signal(
+        id=str(record.id),
+        label=record.label,
+        detail=record.detail,
+        category=record.category if isinstance(record, ConcernRecord) else "general",
+        severity=record.severity,
+        status=record.status,
+        quote=record.quote,
+        source_interaction_id=source_id,
+        owner_id=record.owner_id,
+        owner_name=record.owner_name,
+        due_date=record.due_date,
+        raised_at=record.created_at,
+        updated_at=record.updated_at,
+        source_interaction_ids=[source_id],
+    )
+
+
+def assess_deal(
+    deal: Deal,
+    history: list[Interaction],
+    now: datetime,
+    *,
+    persisted_concerns: list[ConcernRecord] | None = None,
+    persisted_objections: list[ObjectionRecord] | None = None,
+) -> DealDetail:
     history = sorted(history, key=lambda record: (record.timestamp, record.id))
     last = history[-1] if history else None
-    concerns, objections, risks = _signals(history, now)
+    derived_concerns, derived_objections, risks = _signals(history, now)
+    concerns = (
+        [_to_signal(item) for item in persisted_concerns]
+        if persisted_concerns is not None
+        else derived_concerns
+    )
+    objections = (
+        [_to_signal(item) for item in persisted_objections]
+        if persisted_objections is not None
+        else derived_objections
+    )
+    open_concerns = [item for item in concerns if item.status == "open"]
+    open_objections = [item for item in objections if item.status == "open"]
     closed = is_closed(deal)
     last_activity = last.timestamp if last else deal.created_at
     if not closed and deal.status in {"At Risk", "Stalled"}:
@@ -101,7 +141,7 @@ def assess_deal(deal: Deal, history: list[Interaction], now: datetime) -> DealDe
             category="activity", severity="medium", raised_at=last_activity,
             source_interaction_ids=[str(last.id)] if last else [],
         ))
-    risks.extend(objections)
+    risks.extend(open_objections)
     level = "Low"
     if not closed:
         if any(signal.severity == "high" for signal in risks):
@@ -117,8 +157,8 @@ def assess_deal(deal: Deal, history: list[Interaction], now: datetime) -> DealDe
         recorded_status=deal.status,
         last_interaction_at=last.timestamp if last else None,
         interaction_count=len(history),
-        open_concerns=len(concerns),
-        open_objections=len(objections),
+        open_concerns=len(open_concerns),
+        open_objections=len(open_objections),
         risk_level=level,
         interactions=history,
         concerns=concerns,
@@ -134,8 +174,20 @@ def load_portfolio(
     by_deal = defaultdict(list)
     for record in history:
         by_deal[record.deal_id].append(record)
+    concerns_by_deal = defaultdict(list)
+    for concern in database.list_concerns():
+        concerns_by_deal[concern.deal_id].append(concern)
+    objections_by_deal = defaultdict(list)
+    for objection in database.list_objections():
+        objections_by_deal[objection.deal_id].append(objection)
     deals = [
-        assess_deal(deal, by_deal[deal.id], now)
+        assess_deal(
+            deal,
+            by_deal[deal.id],
+            now,
+            persisted_concerns=concerns_by_deal[deal.id],
+            persisted_objections=objections_by_deal[deal.id],
+        )
         for deal in database.list_deals()
         if search in deal.company_name.casefold() or search in (deal.owner_name or "").casefold()
     ]
@@ -201,11 +253,11 @@ def build_intelligence(database: WorkspaceDatabase) -> Intelligence:
         deals=deals,
         concerns=[
             PortfolioSignal(**signal.model_dump(), deal_id=deal.id)
-            for deal in deals for signal in deal.concerns
+            for deal in deals for signal in deal.concerns if signal.status == "open"
         ],
         objections=[
             PortfolioSignal(**signal.model_dump(), deal_id=deal.id)
-            for deal in deals for signal in deal.objections
+            for deal in deals for signal in deal.objections if signal.status == "open"
         ],
         interactions=recent_interactions(deals, history, limit=50),
         memory_sync=MemoryCounts(

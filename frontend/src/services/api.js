@@ -175,7 +175,9 @@ export function normalizeDeal(raw = {}) {
     currency: first(raw, 'currency') ?? 'INR',
     stage: first(raw, 'stage', 'deal_stage') ?? 'Discovery',
     status: first(raw, 'status', 'deal_status') ?? 'New',
+    recordedStatus: first(raw, 'recordedStatus', 'recorded_status') ?? null,
     owner: first(raw, 'owner', 'owner_name', 'assigned_to') ?? 'Unassigned',
+    ownerId: first(raw, 'ownerId', 'owner_id') ?? null,
     industry: first(raw, 'industry', 'sector') ?? '—',
     location: first(raw, 'location', 'region') ?? '—',
     employees: first(raw, 'employees', 'company_size') ?? '—',
@@ -215,6 +217,13 @@ export function normalizeInteraction(raw = {}) {
   }
 }
 
+const signalSourceIds = (raw = {}) => {
+  const list = first(raw, 'sourceInteractionIds', 'source_interaction_ids', 'evidence')
+  if (Array.isArray(list) && list.length) return list.map(String)
+  const single = first(raw, 'sourceInteractionId', 'source_interaction_id')
+  return single ? [String(single)] : []
+}
+
 const normalizeConcern = (raw = {}) => ({
   id: String(first(raw, 'id', '_id') ?? ''),
   label: first(raw, 'label', 'title', 'concern', 'text') ?? '',
@@ -223,18 +232,27 @@ const normalizeConcern = (raw = {}) => ({
   category: first(raw, 'category', 'type') ?? 'general',
   severity: (first(raw, 'severity', 'level') ?? 'medium').toLowerCase(),
   status: (first(raw, 'status') ?? 'open').toLowerCase(),
+  ownerId: first(raw, 'ownerId', 'owner_id') ?? null,
+  owner: first(raw, 'owner_name', 'owner') ?? '',
+  dueDate: first(raw, 'dueDate', 'due_date') ?? null,
   raisedAt: first(raw, 'raisedAt', 'raised_at', 'created_at') ?? null,
-  sourceInteractionIds: first(raw, 'sourceInteractionIds', 'source_interaction_ids', 'evidence') ?? [],
+  updatedAt: first(raw, 'updatedAt', 'updated_at') ?? null,
+  sourceInteractionIds: signalSourceIds(raw),
 })
 
 const normalizeObjection = (raw = {}) => ({
   id: String(first(raw, 'id', '_id') ?? ''),
   label: first(raw, 'label', 'title', 'objection', 'text') ?? '',
+  detail: first(raw, 'detail', 'description', 'summary') ?? '',
   quote: first(raw, 'quote', 'verbatim_quote', 'snippet') ?? '',
+  severity: (first(raw, 'severity', 'level') ?? 'high').toLowerCase(),
   status: (first(raw, 'status') ?? 'open').toLowerCase(),
   raisedAt: first(raw, 'raisedAt', 'raised_at', 'created_at') ?? null,
-  owner: first(raw, 'owner', 'owner_name') ?? '',
-  sourceInteractionIds: first(raw, 'sourceInteractionIds', 'source_interaction_ids', 'evidence') ?? [],
+  updatedAt: first(raw, 'updatedAt', 'updated_at') ?? null,
+  ownerId: first(raw, 'ownerId', 'owner_id') ?? null,
+  owner: first(raw, 'owner_name', 'owner') ?? '',
+  dueDate: first(raw, 'dueDate', 'due_date') ?? null,
+  sourceInteractionIds: signalSourceIds(raw),
 })
 
 export function normalizeDealDetail(raw = {}) {
@@ -383,6 +401,30 @@ export function workspaceApi(userId) {
     return normalizeDeal(data.deal ?? data.data ?? data)
   }
 
+  async function updateDeal(id, payload) {
+    const data = await call(`/api/deals/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: payload,
+    })
+    return normalizeDealDetail(data.deal ?? data.data ?? data)
+  }
+
+  async function updateConcern(dealId, concernId, payload) {
+    const data = await call(
+      `/api/deals/${encodeURIComponent(dealId)}/concerns/${encodeURIComponent(concernId)}`,
+      { method: 'PATCH', body: payload },
+    )
+    return normalizeConcern(data.concern ?? data.data ?? data)
+  }
+
+  async function updateObjection(dealId, objectionId, payload) {
+    const data = await call(
+      `/api/deals/${encodeURIComponent(dealId)}/objections/${encodeURIComponent(objectionId)}`,
+      { method: 'PATCH', body: payload },
+    )
+    return normalizeObjection(data.objection ?? data.data ?? data)
+  }
+
   async function getInteractions(dealId) {
     const data = await call(`/api/deals/${encodeURIComponent(dealId)}/interactions`)
     return arr(data, 'interactions', 'items', 'timeline').map(normalizeInteraction)
@@ -437,6 +479,9 @@ export function workspaceApi(userId) {
     getDeals,
     getDeal,
     createDeal,
+    updateDeal,
+    updateConcern,
+    updateObjection,
     getInteractions,
     addInteraction,
     generateBriefing,

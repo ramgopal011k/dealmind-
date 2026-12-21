@@ -11,9 +11,13 @@ from .auth import AccountDependency, VerifiedUser
 from .config import BACKEND_DIR, Settings
 from .schema_v2 import workspace_schema
 from .schemas.account import Account
-from .schemas.deal import Deal, DealCreate
+from .schemas.deal import Deal, DealCreate, DealUpdate
 from .schemas.interaction import Interaction, InteractionCreate, MemorySyncStatus
-from .schemas.signal import ConcernRecord, ObjectionRecord, SignalStatus
+from .schemas.signal import ConcernRecord, ConcernUpdate, ObjectionRecord, ObjectionUpdate, SignalStatus
+
+
+class InvalidOwnerError(ValueError):
+    """Raised when an owner_id does not belong to the active workspace."""
 
 
 class Database:
@@ -173,6 +177,44 @@ class WorkspaceDatabase:
             ).mappings().one_or_none()
             return Deal.model_validate(row) if row is not None else None
 
+    def _require_owner_name(self, connection, owner_id: UUID | None) -> str | None:
+        if owner_id is None:
+            return None
+        owner_name = connection.scalar(
+            select(self.profiles.c.full_name).where(
+                self.profiles.c.workspace_id == self.workspace_id,
+                self.profiles.c.id == owner_id,
+            )
+        )
+        if owner_name is None:
+            raise InvalidOwnerError("Owner must belong to this workspace")
+        return owner_name
+
+    def update_deal(self, deal_id: UUID, changes: DealUpdate) -> Deal | None:
+        updates = changes.model_dump(exclude_unset=True)
+        with self.engine.begin() as connection:
+            existing = connection.execute(
+                self._deal_query().where(self.deals.c.id == deal_id)
+            ).mappings().one_or_none()
+            if existing is None:
+                return None
+            if not updates:
+                return Deal.model_validate(existing)
+            owner_name = existing["owner_name"]
+            if "owner_id" in updates:
+                owner_name = self._require_owner_name(connection, updates["owner_id"])
+            updates["updated_at"] = datetime.now(UTC)
+            row = connection.execute(
+                update(self.deals)
+                .where(
+                    self.deals.c.id == deal_id,
+                    self.deals.c.workspace_id == self.workspace_id,
+                )
+                .values(**updates)
+                .returning(self.deals)
+            ).mappings().one()
+            return Deal.model_validate({**row, "owner_name": owner_name})
+
     def _interaction_query(self):
         return select(self.interactions).where(
             self.interactions.c.workspace_id == self.workspace_id
@@ -224,10 +266,49 @@ class WorkspaceDatabase:
             ).mappings().one()
             return Interaction.model_validate(row)
 
+    def _signal_query(self, table):
+        return (
+            select(table, self.profiles.c.full_name.label("owner_name"))
+            .outerjoin(self.profiles, (
+                (table.c.owner_id == self.profiles.c.id)
+                & (table.c.workspace_id == self.profiles.c.workspace_id)
+            ))
+            .where(table.c.workspace_id == self.workspace_id)
+        )
+
+    def _update_signal(self, table, model, deal_id: UUID, signal_id: UUID, changes):
+        updates = changes.model_dump(exclude_unset=True)
+        with self.engine.begin() as connection:
+            existing = connection.execute(
+                self._signal_query(table).where(
+                    table.c.id == signal_id,
+                    table.c.deal_id == deal_id,
+                )
+            ).mappings().one_or_none()
+            if existing is None:
+                return None
+            if not updates:
+                return model.model_validate(existing)
+            owner_name = existing["owner_name"]
+            if "owner_id" in updates:
+                owner_name = self._require_owner_name(connection, updates["owner_id"])
+            updates["updated_at"] = datetime.now(UTC)
+            row = connection.execute(
+                update(table)
+                .where(
+                    table.c.id == signal_id,
+                    table.c.deal_id == deal_id,
+                    table.c.workspace_id == self.workspace_id,
+                )
+                .values(**updates)
+                .returning(table)
+            ).mappings().one()
+            return model.model_validate({**row, "owner_name": owner_name})
+
     def list_concerns(
         self, deal_id: UUID | None = None, *, status: SignalStatus | None = None
     ) -> list[ConcernRecord]:
-        query = select(self.concerns).where(self.concerns.c.workspace_id == self.workspace_id)
+        query = self._signal_query(self.concerns)
         if deal_id is not None:
             query = query.where(self.concerns.c.deal_id == deal_id)
         if status is not None:
@@ -240,7 +321,7 @@ class WorkspaceDatabase:
     def list_objections(
         self, deal_id: UUID | None = None, *, status: SignalStatus | None = None
     ) -> list[ObjectionRecord]:
-        query = select(self.objections).where(self.objections.c.workspace_id == self.workspace_id)
+        query = self._signal_query(self.objections)
         if deal_id is not None:
             query = query.where(self.objections.c.deal_id == deal_id)
         if status is not None:
@@ -249,6 +330,16 @@ class WorkspaceDatabase:
         with self.engine.connect() as connection:
             rows = connection.execute(query)
             return [ObjectionRecord.model_validate(row) for row in rows.mappings()]
+
+    def update_concern(
+        self, deal_id: UUID, concern_id: UUID, changes: ConcernUpdate
+    ) -> ConcernRecord | None:
+        return self._update_signal(self.concerns, ConcernRecord, deal_id, concern_id, changes)
+
+    def update_objection(
+        self, deal_id: UUID, objection_id: UUID, changes: ObjectionUpdate
+    ) -> ObjectionRecord | None:
+        return self._update_signal(self.objections, ObjectionRecord, deal_id, objection_id, changes)
 
     def get_memory_bank(self, deal_id: UUID) -> str | None:
         with self.engine.connect() as connection:
