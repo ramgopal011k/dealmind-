@@ -19,17 +19,22 @@ CLOSED_STAGES = {"closed won", "closed lost"}
 
 
 def _signal_from_record(record: ConcernRecord | ObjectionRecord) -> Signal:
-    category = record.category if isinstance(record, ConcernRecord) else "general"
-    severity: Literal["medium", "high"] = "high" if record.severity == "high" else "medium"
+    source_id = str(record.source_interaction_id)
     return Signal(
         id=str(record.id),
         label=record.label,
         detail=record.detail,
-        category=category,
-        severity=severity,
-        status="open",
+        category=record.category if isinstance(record, ConcernRecord) else "general",
+        severity=record.severity,
+        status=record.status,
+        quote=record.quote,
+        source_interaction_id=source_id,
+        owner_id=record.owner_id,
+        owner_name=record.owner_name,
+        due_date=record.due_date,
         raised_at=record.created_at,
-        source_interaction_ids=[str(record.source_interaction_id)],
+        updated_at=record.updated_at,
+        source_interaction_ids=[source_id],
     )
 
 
@@ -68,7 +73,7 @@ def _evaluate_risks(
     deal: Deal,
     last_activity: datetime,
     last_interaction_id: UUID | None,
-    objections: list[Signal],
+    open_objections: list[Signal],
     extra_risks: list[Signal],
     now: datetime,
 ) -> tuple[list[Signal], Literal["Low", "Medium", "High"]]:
@@ -88,7 +93,7 @@ def _evaluate_risks(
             category="activity", severity="medium", raised_at=last_activity,
             source_interaction_ids=[str(last_interaction_id)] if last_interaction_id else [],
         ))
-    risks.extend(objections)
+    risks.extend(open_objections)
     level: Literal["Low", "Medium", "High"] = "Low"
     if not closed:
         if any(signal.severity == "high" for signal in risks):
@@ -145,12 +150,14 @@ def assess_deal(
     )
     concern_signals = [_signal_from_record(record) for record in concerns]
     objection_signals = [_signal_from_record(record) for record in objections]
+    open_concerns = [item for item in concern_signals if item.status == "open"]
+    open_objections = [item for item in objection_signals if item.status == "open"]
     extra_risks = _interaction_risks(history, now)
     summary, risks = _summarize_deal(
         deal,
         stats,
-        len(concern_signals),
-        objection_signals,
+        len(open_concerns),
+        open_objections,
         extra_risks,
         last.id if last is not None else None,
         now,
@@ -171,8 +178,8 @@ def get_deal_detail(
         deal,
         database.list_interactions(deal.id),
         now or datetime.now(UTC),
-        concerns=database.list_concerns(deal.id, status="open"),
-        objections=database.list_objections(deal.id, status="open"),
+        concerns=database.list_concerns(deal.id),
+        objections=database.list_objections(deal.id),
     )
 
 

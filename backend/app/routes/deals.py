@@ -4,9 +4,10 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from ..database import WorkspaceDatabase, get_database
-from ..schemas.deal import Deal, DealCreate
+from ..database import InvalidOwnerError, WorkspaceDatabase, get_database
+from ..schemas.deal import Deal, DealCreate, DealUpdate
 from ..schemas.portfolio import DealDetail, DealSummary, Signal
+from ..schemas.signal import ConcernRecord, ConcernUpdate, ObjectionRecord, ObjectionUpdate
 from ..services.portfolio_service import assess_deal, get_deal_detail, list_deal_summaries
 
 
@@ -42,6 +43,51 @@ def create_deal(deal: DealCreate, database: DatabaseDependency) -> DealSummary:
 @router.get("/{deal_id}")
 def get_deal(deal: RequestedDeal, database: DatabaseDependency) -> DealDetail:
     return get_deal_detail(database, deal)
+
+
+@router.patch("/{deal_id}")
+def update_deal(
+    deal: RequestedDeal, changes: DealUpdate, database: DatabaseDependency
+) -> DealDetail:
+    try:
+        updated = database.update_deal(deal.id, changes)
+    except InvalidOwnerError as exc:
+        raise HTTPException(status_code=422, detail="Deal owner must belong to this workspace") from exc
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Deal not found")
+    return get_deal_detail(database, updated)
+
+
+@router.patch("/{deal_id}/concerns/{concern_id}")
+def update_concern(
+    deal: RequestedDeal,
+    concern_id: UUID,
+    changes: ConcernUpdate,
+    database: DatabaseDependency,
+) -> ConcernRecord:
+    try:
+        updated = database.update_concern(deal.id, concern_id, changes)
+    except InvalidOwnerError as exc:
+        raise HTTPException(status_code=422, detail="Owner must belong to this workspace") from exc
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Concern not found")
+    return updated
+
+
+@router.patch("/{deal_id}/objections/{objection_id}")
+def update_objection(
+    deal: RequestedDeal,
+    objection_id: UUID,
+    changes: ObjectionUpdate,
+    database: DatabaseDependency,
+) -> ObjectionRecord:
+    try:
+        updated = database.update_objection(deal.id, objection_id, changes)
+    except InvalidOwnerError as exc:
+        raise HTTPException(status_code=422, detail="Owner must belong to this workspace") from exc
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Objection not found")
+    return updated
 
 
 @router.get("/{deal_id}/risks")

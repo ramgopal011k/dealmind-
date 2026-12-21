@@ -12,13 +12,18 @@ import {
   MapPin,
   MessageSquare,
   MessageSquarePlus,
+  Pencil,
+  RotateCcw,
   ShieldAlert,
   UserRound,
   Users,
+  X,
 } from 'lucide-react'
 import { useAsync } from '../lib/useAsync'
 import { useConnection } from '../lib/useConnection'
 import {
+  STAGES,
+  STATUSES,
   cx,
   formatCompact,
   formatCurrency,
@@ -28,7 +33,7 @@ import {
   stageTone,
   statusTone,
 } from '../lib/format'
-import { Badge, EmptyState, ErrorState, Skeleton } from '../components/primitives'
+import { Badge, EmptyState, ErrorState, Field, Modal, Skeleton, Spinner, useToast } from '../components/primitives'
 import { CiteChip } from '../components/Cite'
 import { Quote } from '../components/Quote'
 import { HealthRingGauge } from '../components/Charts'
@@ -81,7 +86,251 @@ function Stat({ label, value, hint, tone = 'neutral' }) {
   )
 }
 
-function ConcernsCard({ concerns, interactionMap, onCite }) {
+function signalBadge(status, openLabel = 'open') {
+  if (status === 'resolved') return <Badge tone="good">resolved</Badge>
+  if (status === 'dismissed') return <Badge tone="neutral">dismissed</Badge>
+  return <Badge tone={openLabel === 'unresolved' ? 'bad' : 'warn'}>{openLabel}</Badge>
+}
+
+function SignalActions({ item, busy, onUpdateStatus }) {
+  if (!onUpdateStatus) return null
+  const isOpen = item.status === 'open'
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {isOpen ? (
+        <>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onUpdateStatus(item.id, 'resolved')}
+            className="inline-flex items-center gap-1 rounded-md border border-good-border bg-good-soft px-2 py-0.5 text-[11.5px] font-medium text-good-ink transition-opacity hover:opacity-90 disabled:opacity-50"
+          >
+            <CircleCheck className="size-3" aria-hidden="true" />
+            Resolve
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onUpdateStatus(item.id, 'dismissed')}
+            className="inline-flex items-center gap-1 rounded-md border border-line-2 bg-raised px-2 py-0.5 text-[11.5px] font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink disabled:opacity-50"
+          >
+            <X className="size-3" aria-hidden="true" />
+            Dismiss
+          </button>
+        </>
+      ) : (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => onUpdateStatus(item.id, 'open')}
+          className="inline-flex items-center gap-1 rounded-md border border-line-2 bg-raised px-2 py-0.5 text-[11.5px] font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink disabled:opacity-50"
+        >
+          <RotateCcw className="size-3" aria-hidden="true" />
+          Reopen
+        </button>
+      )}
+    </div>
+  )
+}
+
+function EditDealModal({ open, deal, onClose, onSave }) {
+  const cleanMeta = (value) => (value && value !== '—' ? value : '')
+  const [form, setForm] = useState({})
+  const [saving, setSaving] = useState(false)
+  const [formError, setFormError] = useState('')
+
+  useEffect(() => {
+    if (!open || !deal) return
+    setForm({
+      company: deal.company ?? '',
+      value: deal.value ?? 0,
+      stage: deal.stage ?? STAGES[0],
+      status: deal.recordedStatus ?? deal.status ?? STATUSES[0],
+      healthScore: typeof deal.healthScore === 'number' ? String(deal.healthScore) : '',
+      industry: cleanMeta(deal.industry),
+      location: cleanMeta(deal.location),
+      employees: cleanMeta(deal.employees),
+      website: deal.website ?? '',
+      summary: deal.summary ?? '',
+    })
+    setFormError('')
+    setSaving(false)
+  }, [open, deal])
+
+  const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }))
+
+  const submit = async (e) => {
+    e?.preventDefault()
+    const companyName = String(form.company ?? '').trim()
+    if (!companyName) {
+      setFormError('Company name is required.')
+      return
+    }
+    const dealValue = Number(form.value)
+    if (!Number.isFinite(dealValue) || dealValue < 0) {
+      setFormError('Deal value must be zero or greater.')
+      return
+    }
+    let healthScore = null
+    if (String(form.healthScore ?? '').trim() !== '') {
+      const parsed = Number(form.healthScore)
+      if (!Number.isInteger(parsed) || parsed < 0 || parsed > 100) {
+        setFormError('Health score must be a whole number from 0 to 100.')
+        return
+      }
+      healthScore = parsed
+    }
+
+    setSaving(true)
+    setFormError('')
+    try {
+      await onSave({
+        company_name: companyName,
+        deal_value: dealValue,
+        stage: form.stage,
+        status: form.status,
+        health_score: healthScore,
+        industry: String(form.industry ?? '').trim() || null,
+        location: String(form.location ?? '').trim() || null,
+        employees: String(form.employees ?? '').trim() || null,
+        website: String(form.website ?? '').trim() || null,
+        summary: String(form.summary ?? '').trim() || null,
+      })
+      onClose()
+    } catch (err) {
+      setFormError(err?.message || 'Could not update deal.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={saving ? undefined : onClose}
+      title="Edit deal"
+      description="Update deal attributes, stage, status, and account context."
+      size="lg"
+      footer={
+        <>
+          <button type="button" onClick={onClose} disabled={saving} className="btn btn-ghost">
+            Cancel
+          </button>
+          <button type="submit" form="edit-deal-form" disabled={saving} className="btn btn-primary">
+            {saving && <Spinner className="size-3.5" />}
+            Save changes
+          </button>
+        </>
+      }
+    >
+      <form id="edit-deal-form" onSubmit={submit} className="space-y-4">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Company name" htmlFor="edit-company">
+            <input
+              id="edit-company"
+              className="input"
+              value={form.company ?? ''}
+              onChange={set('company')}
+              required
+            />
+          </Field>
+          <Field label="Deal value (INR)" htmlFor="edit-value">
+            <input
+              id="edit-value"
+              type="number"
+              min="0"
+              step="0.01"
+              className="input num"
+              value={form.value ?? ''}
+              onChange={set('value')}
+              required
+            />
+          </Field>
+          <Field label="Stage" htmlFor="edit-stage">
+            <select id="edit-stage" className="input" value={form.stage ?? STAGES[0]} onChange={set('stage')}>
+              {STAGES.map((stage) => (
+                <option key={stage} value={stage}>
+                  {stage}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Status" htmlFor="edit-status">
+            <select id="edit-status" className="input" value={form.status ?? STATUSES[0]} onChange={set('status')}>
+              {STATUSES.map((status) => (
+                <option key={status} value={status}>
+                  {status}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Health score (0-100)" htmlFor="edit-health">
+            <input
+              id="edit-health"
+              type="number"
+              min="0"
+              max="100"
+              step="1"
+              className="input num"
+              placeholder="Optional"
+              value={form.healthScore ?? ''}
+              onChange={set('healthScore')}
+            />
+          </Field>
+          <Field label="Industry" htmlFor="edit-industry">
+            <input
+              id="edit-industry"
+              className="input"
+              value={form.industry ?? ''}
+              onChange={set('industry')}
+            />
+          </Field>
+          <Field label="Location" htmlFor="edit-location">
+            <input
+              id="edit-location"
+              className="input"
+              value={form.location ?? ''}
+              onChange={set('location')}
+            />
+          </Field>
+          <Field label="Employees" htmlFor="edit-employees">
+            <input
+              id="edit-employees"
+              className="input"
+              value={form.employees ?? ''}
+              onChange={set('employees')}
+            />
+          </Field>
+          <Field label="Website" htmlFor="edit-website">
+            <input
+              id="edit-website"
+              className="input"
+              placeholder="https://example.com"
+              value={form.website ?? ''}
+              onChange={set('website')}
+            />
+          </Field>
+        </div>
+        <Field label="Summary" htmlFor="edit-summary">
+          <textarea
+            id="edit-summary"
+            rows={3}
+            className="input min-h-[84px] py-2"
+            value={form.summary ?? ''}
+            onChange={set('summary')}
+          />
+        </Field>
+        {formError && (
+          <p role="alert" className="text-[13px] font-medium text-bad-ink">
+            {formError}
+          </p>
+        )}
+      </form>
+    </Modal>
+  )
+}
+
+function ConcernsCard({ concerns, interactionMap, onCite, onUpdateStatus, busyId }) {
   const open = concerns.filter((c) => c.status === 'open').length
   return (
     <section className="card flex flex-col overflow-hidden">
@@ -102,44 +351,63 @@ function ConcernsCard({ concerns, interactionMap, onCite }) {
         />
       ) : (
         <ul className="divide-y divide-line/75">
-          {concerns.map((c) => (
-            <li key={c.id} className="px-5 py-3.5">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex min-w-0 items-start gap-2.5">
-                  <span className={cx('mt-2 size-2 shrink-0 rounded-full', SEV_DOT[c.severity] ?? 'bg-ink-3')} />
-                  <div className="min-w-0">
-                    <p className="text-[13.5px] font-semibold text-ink">{c.label}</p>
-                    {c.detail && <p className="mt-1 text-[13px] leading-relaxed text-ink-2">{c.detail}</p>}
+          {concerns.map((c) => {
+            const isOpen = c.status === 'open'
+            return (
+              <li key={c.id} className="px-5 py-3.5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <span className={cx('mt-2 size-2 shrink-0 rounded-full', SEV_DOT[c.severity] ?? 'bg-ink-3')} />
+                    <div className="min-w-0">
+                      <p
+                        className={cx(
+                          'text-[13.5px] font-semibold',
+                          isOpen ? 'text-ink' : 'text-ink-3 line-through',
+                        )}
+                      >
+                        {c.label}
+                      </p>
+                      {c.detail && <p className="mt-1 text-[13px] leading-relaxed text-ink-2">{c.detail}</p>}
+                    </div>
+                  </div>
+                  <Badge tone={severityTone(c.severity)}>{c.severity}</Badge>
+                </div>
+                {c.quote && (
+                  <div className="mt-2 pl-4.5">
+                    <Quote
+                      quote={c.quote}
+                      interactionId={c.sourceInteractionIds?.[0]}
+                      interaction={interactionMap?.get(c.sourceInteractionIds?.[0])}
+                      onClick={onCite}
+                    />
+                  </div>
+                )}
+                <div className="mt-2 flex flex-wrap items-center gap-2 pl-4.5">
+                  {!isOpen && signalBadge(c.status)}
+                  {c.raisedAt && <span className="text-[12px] text-ink-3">raised {formatDate(c.raisedAt)}</span>}
+                  {c.owner && <span className="text-[12px] text-ink-3">owner {c.owner}</span>}
+                  {c.dueDate && <span className="text-[12px] text-ink-3">due {formatDate(c.dueDate)}</span>}
+                  {(c.sourceInteractionIds ?? []).map((id) => (
+                    <CiteChip key={id} id={id} onClick={onCite} />
+                  ))}
+                  <div className="ml-auto">
+                    <SignalActions
+                      item={c}
+                      busy={busyId === c.id}
+                      onUpdateStatus={onUpdateStatus}
+                    />
                   </div>
                 </div>
-                <Badge tone={severityTone(c.severity)}>{c.severity}</Badge>
-              </div>
-              {c.quote && (
-                <div className="mt-2 pl-4.5">
-                  <Quote
-                    quote={c.quote}
-                    interactionId={c.sourceInteractionIds?.[0]}
-                    interaction={interactionMap?.get(c.sourceInteractionIds?.[0])}
-                    onClick={onCite}
-                  />
-                </div>
-              )}
-              <div className="mt-2 flex flex-wrap items-center gap-2 pl-4.5">
-                {c.raisedAt && <span className="text-[12px] text-ink-3">raised {formatDate(c.raisedAt)}</span>}
-                {(c.sourceInteractionIds ?? []).map((id) => (
-                  <CiteChip key={id} id={id} onClick={onCite} />
-                ))}
-                {c.status !== 'open' && <Badge tone="good">resolved</Badge>}
-              </div>
-            </li>
-          ))}
+              </li>
+            )
+          })}
         </ul>
       )}
     </section>
   )
 }
 
-function ObjectionsCard({ objections, interactionMap, onCite }) {
+function ObjectionsCard({ objections, interactionMap, onCite, onUpdateStatus, busyId }) {
   const sorted = [...objections].sort((a, b) => (a.status === 'open' ? -1 : 1) - (b.status === 'open' ? -1 : 1))
   const open = objections.filter((o) => o.status === 'open').length
   return (
@@ -169,7 +437,7 @@ function ObjectionsCard({ objections, interactionMap, onCite }) {
                   {isOpen ? (
                     <CircleDot className="mt-0.5 size-4 shrink-0 text-bad-ink" />
                   ) : (
-                    <CircleCheck className="mt-0.5 size-4 shrink-0 text-good-ink" />
+                    <CircleCheck className={cx('mt-0.5 size-4 shrink-0', o.status === 'resolved' ? 'text-good-ink' : 'text-ink-3')} />
                   )}
                   <div className="min-w-0 flex-1">
                     <p
@@ -190,11 +458,19 @@ function ObjectionsCard({ objections, interactionMap, onCite }) {
                       />
                     )}
                     <div className="mt-2 flex flex-wrap items-center gap-2">
-                      {isOpen ? <Badge tone="bad">unresolved</Badge> : <Badge tone="good">resolved</Badge>}
+                      {signalBadge(o.status, 'unresolved')}
                       {o.owner && <span className="text-[12px] text-ink-3">owner {o.owner}</span>}
+                      {o.dueDate && <span className="text-[12px] text-ink-3">due {formatDate(o.dueDate)}</span>}
                       {(o.sourceInteractionIds ?? []).map((id) => (
                         <CiteChip key={id} id={id} onClick={onCite} />
                       ))}
+                      <div className="ml-auto">
+                        <SignalActions
+                          item={o}
+                          busy={busyId === o.id}
+                          onUpdateStatus={onUpdateStatus}
+                        />
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -213,13 +489,109 @@ export default function DealDetail() {
 }
 
 function DealWorkspace({ id }) {
-  const { isDemo, mode, path, api: { generateBriefing, getDeal } } = useConnection()
+  const {
+    isDemo,
+    mode,
+    path,
+    api: { generateBriefing, getDeal, updateConcern, updateDeal, updateObjection },
+  } = useConnection()
+  const toast = useToast()
   const location = useLocation()
   const navigate = useNavigate()
-  const { status, data: deal, error, reload } = useAsync(() => getDeal(id), [id, mode])
+  const { status, data: loadedDeal, error, reload } = useAsync(() => getDeal(id), [id, mode])
+  const [localDeal, setLocalDeal] = useState(null)
+  const [editOpen, setEditOpen] = useState(false)
+  const [busySignalId, setBusySignalId] = useState(null)
   const [briefing, setBriefing] = useState({ status: 'idle', data: null, error: null })
   const [highlight, setHighlight] = useState({ id: null, key: 0 })
   const [question, setQuestion] = useState(null)
+
+  useEffect(() => {
+    if (loadedDeal) setLocalDeal(loadedDeal)
+  }, [loadedDeal])
+
+  const deal = localDeal ?? loadedDeal
+
+  const handleSaveDeal = useCallback(
+    async (payload) => {
+      const updated = await updateDeal(id, payload)
+      setLocalDeal((prev) => ({
+        ...prev,
+        ...updated,
+        interactions: updated.interactions ?? prev?.interactions ?? [],
+        concerns: updated.concerns ?? prev?.concerns ?? [],
+        objections: updated.objections ?? prev?.objections ?? [],
+      }))
+      toast.push({ title: 'Deal updated', tone: 'success' })
+    },
+    [id, updateDeal, toast],
+  )
+
+  const handleUpdateConcern = useCallback(
+    async (concernId, nextStatus) => {
+      setBusySignalId(concernId)
+      try {
+        const updated = await updateConcern(id, concernId, { status: nextStatus })
+        setLocalDeal((prev) => {
+          if (!prev) return prev
+          const concerns = (prev.concerns ?? []).map((item) =>
+            item.id === concernId ? { ...item, ...updated, status: updated.status ?? nextStatus } : item,
+          )
+          return {
+            ...prev,
+            concerns,
+            openConcerns: concerns.filter((c) => c.status === 'open').length,
+          }
+        })
+        toast.push({
+          title: nextStatus === 'open' ? 'Concern reopened' : `Concern ${nextStatus}`,
+          tone: 'success',
+        })
+      } catch (err) {
+        toast.push({
+          title: 'Could not update concern',
+          description: err?.message || 'Please try again.',
+          tone: 'error',
+        })
+      } finally {
+        setBusySignalId(null)
+      }
+    },
+    [id, updateConcern, toast],
+  )
+
+  const handleUpdateObjection = useCallback(
+    async (objectionId, nextStatus) => {
+      setBusySignalId(objectionId)
+      try {
+        const updated = await updateObjection(id, objectionId, { status: nextStatus })
+        setLocalDeal((prev) => {
+          if (!prev) return prev
+          const objections = (prev.objections ?? []).map((item) =>
+            item.id === objectionId ? { ...item, ...updated, status: updated.status ?? nextStatus } : item,
+          )
+          return {
+            ...prev,
+            objections,
+            openObjections: objections.filter((o) => o.status === 'open').length,
+          }
+        })
+        toast.push({
+          title: nextStatus === 'open' ? 'Objection reopened' : `Objection ${nextStatus}`,
+          tone: 'success',
+        })
+      } catch (err) {
+        toast.push({
+          title: 'Could not update objection',
+          description: err?.message || 'Please try again.',
+          tone: 'error',
+        })
+      } finally {
+        setBusySignalId(null)
+      }
+    },
+    [id, updateObjection, toast],
+  )
 
   const cite = useCallback((interactionId) => {
     setHighlight({ id: interactionId, key: Date.now() })
@@ -388,14 +760,26 @@ function DealWorkspace({ id }) {
             </div>
           </div>
 
-          <div className="flex flex-col items-start gap-1 sm:items-end">
-            <p className="eyebrow">Deal value</p>
-            <p className="num font-display text-[26px] leading-none font-bold tracking-[-0.03em] text-ink">
-              {formatCurrency(deal.value, deal.currency)}
-            </p>
-            <div className="mt-0.5 flex items-center gap-1.5 text-[12.5px] text-ink-3">
-              <UserRound className="size-3.5" />
-              {deal.owner}
+          <div className="flex flex-col items-start gap-2 sm:items-end">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setEditOpen(true)}
+                className="btn btn-ghost h-8 px-2.5 text-[12.5px]"
+              >
+                <Pencil className="size-3.5" aria-hidden="true" />
+                Edit deal
+              </button>
+            </div>
+            <div className="flex flex-col items-start gap-1 sm:items-end">
+              <p className="eyebrow">Deal value</p>
+              <p className="num font-display text-[26px] leading-none font-bold tracking-[-0.03em] text-ink">
+                {formatCurrency(deal.value, deal.currency)}
+              </p>
+              <div className="mt-0.5 flex items-center gap-1.5 text-[12.5px] text-ink-3">
+                <UserRound className="size-3.5" />
+                {deal.owner}
+              </div>
             </div>
           </div>
         </div>
@@ -496,8 +880,20 @@ function DealWorkspace({ id }) {
           </div>
 
           <div className="grid gap-4 md:grid-cols-2">
-            <ConcernsCard concerns={concerns} interactionMap={interactionMap} onCite={cite} />
-            <ObjectionsCard objections={objections} interactionMap={interactionMap} onCite={cite} />
+            <ConcernsCard
+              concerns={concerns}
+              interactionMap={interactionMap}
+              onCite={cite}
+              onUpdateStatus={handleUpdateConcern}
+              busyId={busySignalId}
+            />
+            <ObjectionsCard
+              objections={objections}
+              interactionMap={interactionMap}
+              onCite={cite}
+              onUpdateStatus={handleUpdateObjection}
+              busyId={busySignalId}
+            />
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[12.5px] text-ink-3">
@@ -540,6 +936,13 @@ function DealWorkspace({ id }) {
         <FileText className="size-3.5" aria-hidden="true" />
         Briefs and answers cite recorded Interactions. Confirm with the customer before external use.
       </p>
+
+      <EditDealModal
+        open={editOpen}
+        deal={deal}
+        onClose={() => setEditOpen(false)}
+        onSave={handleSaveDeal}
+      />
     </div>
   )
 }

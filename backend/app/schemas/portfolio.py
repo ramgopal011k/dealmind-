@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
@@ -7,6 +7,7 @@ from pydantic import BaseModel, field_serializer
 
 from .deal import Deal
 from .interaction import Interaction
+from .signal import SignalSeverity, SignalStatus
 
 
 class Signal(BaseModel):
@@ -14,9 +15,15 @@ class Signal(BaseModel):
     label: str
     detail: str
     category: str
-    severity: Literal["medium", "high"]
-    status: Literal["open"] = "open"
+    severity: SignalSeverity
+    status: SignalStatus = "open"
+    quote: str | None = None
+    source_interaction_id: str | None = None
+    owner_id: UUID | None = None
+    owner_name: str | None = None
+    due_date: date | None = None
     raised_at: datetime
+    updated_at: datetime | None = None
     source_interaction_ids: list[str]
 
 
