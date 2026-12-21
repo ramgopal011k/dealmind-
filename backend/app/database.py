@@ -1,9 +1,10 @@
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID, uuid4
 
 from fastapi import Depends, Request
-from sqlalchemy import create_engine, event, insert, select, update
+from sqlalchemy import create_engine, event, func, insert, or_, select, update
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import IntegrityError
 
@@ -11,9 +12,16 @@ from .auth import AccountDependency, VerifiedUser
 from .config import BACKEND_DIR, Settings
 from .schema_v2 import workspace_schema
 from .schemas.account import Account
-from .schemas.deal import Deal, DealCreate
+from .schemas.deal import Deal, DealCreate, utc_timestamp
 from .schemas.interaction import Interaction, InteractionCreate, MemorySyncStatus
+from .schemas.portfolio import RecentInteraction
 from .schemas.signal import ConcernRecord, ObjectionRecord, SignalStatus
+
+
+@dataclass(frozen=True)
+class DealInteractionStats:
+    interaction_count: int
+    last_interaction_at: datetime
 
 
 class Database:
@@ -138,10 +146,23 @@ class WorkspaceDatabase:
             .where(self.deals.c.workspace_id == self.workspace_id)
         )
 
-    def list_deals(self) -> list[Deal]:
+    def list_deals(self, search: str = "") -> list[Deal]:
+        query = self._deal_query()
+        term = search.strip().casefold()
+        if term:
+            escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            pattern = f"%{escaped}%"
+            query = query.where(
+                or_(
+                    func.lower(self.deals.c.company_name).like(pattern, escape="\\"),
+                    func.lower(func.coalesce(self.profiles.c.full_name, "")).like(
+                        pattern, escape="\\"
+                    ),
+                )
+            )
         with self.engine.connect() as connection:
             rows = connection.execute(
-                self._deal_query().order_by(self.deals.c.created_at.desc(), self.deals.c.id.desc())
+                query.order_by(self.deals.c.created_at.desc(), self.deals.c.id.desc())
             )
             return [Deal.model_validate(row) for row in rows.mappings()]
 
@@ -193,6 +214,68 @@ class WorkspaceDatabase:
         with self.engine.connect() as connection:
             rows = connection.execute(self._interaction_query())
             return [Interaction.model_validate(row) for row in rows.mappings()]
+
+    def interaction_stats_by_deal(self) -> dict[UUID, DealInteractionStats]:
+        with self.engine.connect() as connection:
+            rows = connection.execute(
+                select(
+                    self.interactions.c.deal_id,
+                    func.count(self.interactions.c.id).label("interaction_count"),
+                    func.max(self.interactions.c.timestamp).label("last_interaction_at"),
+                )
+                .where(self.interactions.c.workspace_id == self.workspace_id)
+                .group_by(self.interactions.c.deal_id)
+            )
+            stats: dict[UUID, DealInteractionStats] = {}
+            for deal_id, count, last_at in rows:
+                if last_at is None:
+                    continue
+                if isinstance(last_at, str):
+                    last_at = datetime.fromisoformat(last_at)
+                stats[deal_id] = DealInteractionStats(
+                    interaction_count=int(count),
+                    last_interaction_at=utc_timestamp(last_at),
+                )
+            return stats
+
+    def count_recent_interactions(self, since: datetime) -> int:
+        with self.engine.connect() as connection:
+            return int(
+                connection.scalar(
+                    select(func.count(self.interactions.c.id)).where(
+                        self.interactions.c.workspace_id == self.workspace_id,
+                        self.interactions.c.timestamp >= since.astimezone(UTC),
+                    )
+                )
+                or 0
+            )
+
+    def recent_interactions(self, limit: int = 6) -> list[RecentInteraction]:
+        with self.engine.connect() as connection:
+            rows = connection.execute(
+                select(self.interactions, self.deals.c.company_name)
+                .join(
+                    self.deals,
+                    (self.interactions.c.deal_id == self.deals.c.id)
+                    & (self.interactions.c.workspace_id == self.deals.c.workspace_id),
+                )
+                .where(self.interactions.c.workspace_id == self.workspace_id)
+                .order_by(self.interactions.c.timestamp.desc(), self.interactions.c.id.desc())
+                .limit(limit)
+            )
+            return [RecentInteraction.model_validate(row) for row in rows.mappings()]
+
+    def memory_status_counts(self) -> dict[str, int]:
+        with self.engine.connect() as connection:
+            rows = connection.execute(
+                select(
+                    self.interactions.c.memory_sync_status,
+                    func.count(self.interactions.c.id),
+                )
+                .where(self.interactions.c.workspace_id == self.workspace_id)
+                .group_by(self.interactions.c.memory_sync_status)
+            )
+            return {status: int(count) for status, count in rows}
 
     def create_interaction(
         self, deal_id: UUID, interaction: InteractionCreate, memory_sync_status: MemorySyncStatus

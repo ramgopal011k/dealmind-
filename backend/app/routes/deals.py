@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from ..database import WorkspaceDatabase, get_database
 from ..schemas.deal import Deal, DealCreate
 from ..schemas.portfolio import DealDetail, DealSummary, Signal
-from ..services.portfolio_service import assess_deal, load_portfolio
+from ..services.portfolio_service import assess_deal, get_deal_detail, list_deal_summaries
 
 
 router = APIRouter(prefix="/deals", tags=["deals"])
@@ -28,8 +28,7 @@ RequestedDeal = Annotated[Deal, Depends(require_deal)]
 def list_deals(
     database: DatabaseDependency, search: Annotated[str, Query(max_length=200)] = ""
 ) -> list[DealSummary]:
-    deals, _ = load_portfolio(database, datetime.now(UTC), search.strip().casefold())
-    return deals
+    return list_deal_summaries(database, search=search)
 
 
 @router.post("", status_code=201)
@@ -37,12 +36,12 @@ def create_deal(deal: DealCreate, database: DatabaseDependency) -> DealSummary:
     created = database.create_deal(deal)
     if created is None:
         raise HTTPException(status_code=422, detail="Deal owner must belong to this workspace")
-    return assess_deal(created, [], datetime.now(UTC))
+    return assess_deal(created, [], datetime.now(UTC), concerns=[], objections=[])
 
 
 @router.get("/{deal_id}")
 def get_deal(deal: RequestedDeal, database: DatabaseDependency) -> DealDetail:
-    return assess_deal(deal, database.list_interactions(deal.id), datetime.now(UTC))
+    return get_deal_detail(database, deal)
 
 
 @router.get("/{deal_id}/risks")
