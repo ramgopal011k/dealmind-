@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckCheck,
   Clock3,
+  CloudOff,
   Mail,
   MessageSquare,
   Phone,
@@ -31,10 +32,11 @@ const MEMORY = {
   synced: { label: 'Memory synced', tone: 'good', icon: CheckCheck },
   pending: { label: 'Sync pending', tone: 'warn', icon: Clock3 },
   failed: { label: 'Sync failed', tone: 'bad', icon: AlertTriangle },
+  not_configured: { label: 'Not configured', tone: 'neutral', icon: CloudOff },
 }
 
 function MemoryStatus({ status }) {
-  const meta = MEMORY[status] ?? MEMORY.synced
+  const meta = MEMORY[status] ?? MEMORY.not_configured
   const Icon = meta.icon
   return (
     <span
@@ -43,7 +45,7 @@ function MemoryStatus({ status }) {
         meta.tone === 'good' && 'text-good-ink',
         meta.tone === 'warn' && 'text-warn-ink',
         meta.tone === 'bad' && 'text-bad-ink',
-        !MEMORY[status] && 'text-ink-3',
+        meta.tone === 'neutral' && 'text-ink-3',
       )}
     >
       <Icon className="size-3.5" />
@@ -158,6 +160,8 @@ export default function Timeline({ dealId, interactions = [], highlightId, highl
 
   const sorted = [...interactions].sort((a, b) => new Date(b.date) - new Date(a.date))
   const synced = sorted.filter((i) => i.memoryStatus === 'synced').length
+  const notConfigured = sorted.filter((i) => i.memoryStatus === 'not_configured').length
+  const externalTotal = sorted.length - notConfigured
 
   return (
     <section className="card overflow-hidden" aria-label="Interaction timeline">
@@ -169,7 +173,11 @@ export default function Timeline({ dealId, interactions = [], highlightId, highl
           </span>
         </div>
         <span className="text-[12.5px] text-ink-3">
-          {sorted.length ? `${synced} of ${sorted.length} synced` : 'Nothing captured yet'}
+          {!sorted.length
+            ? 'Nothing captured yet'
+            : externalTotal === 0
+              ? 'External memory not configured'
+              : `${synced} of ${externalTotal} synced`}
         </span>
       </header>
 

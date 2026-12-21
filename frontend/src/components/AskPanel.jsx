@@ -39,20 +39,40 @@ function AnswerBody({ text }) {
   )
 }
 
-export default function AskPanel({ dealId, company, interactionCount = 0, suggestedQuestions = [], question, onQuestionHandled, onCite }) {
+export default function AskPanel({
+  dealId,
+  company,
+  interactionCount = 0,
+  suggestedQuestions = [],
+  question,
+  onQuestionHandled,
+  onCite,
+  embedded = false,
+}) {
   const { isDemo, api: { askDealMind } } = useConnection()
+  const buildIntro = (count, name) =>
+    `I have read ${count} interaction${count === 1 ? '' : 's'} on ${name}. Ask about security, timing, objections, or next steps — every answer cites the exact Interaction it came from.`
   const [messages, setMessages] = useState(() => [
     {
       id: nextId(),
       role: 'assistant',
       intro: true,
-      text: `I have read ${interactionCount} interaction${interactionCount === 1 ? '' : 's'} on ${company}. Ask about security, timing, objections, or next steps — every answer cites the exact Interaction it came from.`,
+      text: buildIntro(interactionCount, company),
     },
   ])
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const scrollRef = useRef(null)
   const handled = useRef(null)
+
+  useEffect(() => {
+    setMessages((list) => {
+      if (!list.length || !list[0].intro) return list
+      const nextText = buildIntro(interactionCount, company)
+      if (list[0].text === nextText) return list
+      return [{ ...list[0], text: nextText }, ...list.slice(1)]
+    })
+  }, [interactionCount, company])
 
   const ask = useCallback(
     async (raw) => {
@@ -113,7 +133,12 @@ export default function AskPanel({ dealId, company, interactionCount = 0, sugges
 
   return (
     <section
-      className="card flex min-h-[460px] flex-col overflow-hidden xl:sticky xl:top-[84px] xl:h-[calc(100dvh-108px)] xl:min-h-[540px]"
+      className={cx(
+        'flex flex-col overflow-hidden',
+        embedded
+          ? 'h-full min-h-0 flex-1 bg-panel'
+          : 'card min-h-[460px] xl:sticky xl:top-[84px] xl:h-[calc(100dvh-108px)] xl:min-h-[540px]',
+      )}
       aria-label="Ask DealMind"
     >
       <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-3.5">
@@ -135,7 +160,7 @@ export default function AskPanel({ dealId, company, interactionCount = 0, sugges
                 : 'border-good-border bg-good-soft text-good-ink',
             )}
           >
-            {isDemo ? 'Demo engine' : 'Grounded'}
+            {isDemo ? 'Sample data' : 'Grounded'}
           </span>
           <button
             type="button"

@@ -362,7 +362,7 @@ export default function Dashboard() {
                             <span className="mt-1.5 flex items-center gap-2 text-[12px] text-ink-3">
                               <span>{item.company || 'Deal'}</span>
                               <span className="text-line-2">·</span>
-                              <span className="font-mono text-[11.5px]">{item.id}</span>
+                              <span>{interactionLabel(item.type)}</span>
                             </span>
                           </span>
                         </Link>

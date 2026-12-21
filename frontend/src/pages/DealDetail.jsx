@@ -1,5 +1,5 @@
-import { useCallback, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { useCallback, useEffect, useState } from 'react'
+import { Link, useLocation, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
   Building2,
@@ -7,8 +7,10 @@ import {
   CircleAlert,
   CircleCheck,
   CircleDot,
+  FileText,
   Globe,
   MapPin,
+  MessageSquare,
   MessageSquarePlus,
   ShieldAlert,
   Sparkles,
@@ -193,6 +195,7 @@ export default function DealDetail() {
 
 function DealWorkspace({ id }) {
   const { isDemo, mode, path, api: { generateBriefing, getDeal } } = useConnection()
+  const location = useLocation()
   const { status, data: deal, error, reload } = useAsync(() => getDeal(id), [id, mode])
   const [briefing, setBriefing] = useState({ status: 'idle', data: null, error: null })
   const [highlight, setHighlight] = useState({ id: null, key: 0 })
@@ -202,6 +205,16 @@ function DealWorkspace({ id }) {
     setHighlight({ id: interactionId, key: Date.now() })
     document.getElementById('timeline')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }, [])
+
+  useEffect(() => {
+    const citeId = location.state?.citeId
+    if (!citeId || !deal) return
+    const timer = setTimeout(() => {
+      setHighlight({ id: citeId, key: location.state?.citeKey ?? Date.now() })
+      document.getElementById('timeline')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 120)
+    return () => clearTimeout(timer)
+  }, [location.state?.citeId, location.state?.citeKey, deal])
 
   const ask = useCallback((text) => {
     if (!text) return
@@ -283,6 +296,8 @@ function DealWorkspace({ id }) {
   const objections = deal.objections ?? []
   const openObjections = objections.filter((o) => o.status === 'open').length
   const synced = interactions.filter((i) => i.memoryStatus === 'synced').length
+  const notConfigured = interactions.filter((i) => i.memoryStatus === 'not_configured').length
+  const externalTotal = interactions.length - notConfigured
   const health = deal.healthScore
   const healthKnown = typeof health === 'number'
 
@@ -296,10 +311,7 @@ function DealWorkspace({ id }) {
           <ArrowLeft className="size-4" />
           Deals
         </Link>
-        <div className="flex items-center gap-2.5">
-          {isDemo && <span className="sample-tag">Sample data</span>}
-          <span className="font-mono text-[12px] text-ink-3">{deal.id}</span>
-        </div>
+        {isDemo && <span className="sample-tag">Sample data</span>}
       </div>
 
       {/* header */}
@@ -377,7 +389,15 @@ function DealWorkspace({ id }) {
               <p className="text-[12px] text-ink-3">{healthKnown ? 'out of 100' : 'no score yet'}</p>
             </div>
           </div>
-          <Stat label="Interactions" value={interactions.length} hint={`${synced} synced to memory`} />
+          <Stat
+            label="Interactions"
+            value={interactions.length}
+            hint={
+              externalTotal === 0 && notConfigured > 0
+                ? 'Memory sync not configured'
+                : `${synced} synced to memory`
+            }
+          />
           <Stat
             label="Open concerns"
             value={concerns.filter((c) => c.status === 'open').length}
@@ -398,18 +418,42 @@ function DealWorkspace({ id }) {
         </div>
       </header>
 
+      {/* mobile/tablet quick jump bar */}
+      <nav
+        className="flex items-center gap-1.5 overflow-x-auto rounded-xl border border-line bg-surface p-1 xl:hidden"
+        aria-label="Deal sections"
+      >
+        {[
+          { id: 'briefing', label: 'Briefing', icon: FileText },
+          { id: 'timeline', label: 'Timeline', icon: MessageSquare },
+          { id: 'ask-panel', label: 'Ask DealMind', icon: Sparkles },
+        ].map(({ id: targetId, label, icon: Icon }) => (
+          <button
+            key={targetId}
+            type="button"
+            onClick={() => document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+            className="inline-flex h-9 flex-1 shrink-0 items-center justify-center gap-1.5 rounded-lg px-3 text-[13px] font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+          >
+            <Icon className="size-3.5 text-ink-3" aria-hidden="true" />
+            {label}
+          </button>
+        ))}
+      </nav>
+
       {/* body */}
       <div className="grid gap-4 xl:grid-cols-12">
         <div className="min-w-0 space-y-4 xl:col-span-8">
-          <BriefingPanel
-            deal={{ ...deal, interactions }}
-            briefing={briefing.data}
-            status={briefing.status}
-            error={briefing.error}
-            onGenerate={generate}
-            onAsk={ask}
-            onCite={cite}
-          />
+          <div id="briefing" className="scroll-mt-20">
+            <BriefingPanel
+              deal={{ ...deal, interactions }}
+              briefing={briefing.data}
+              status={briefing.status}
+              error={briefing.error}
+              onGenerate={generate}
+              onAsk={ask}
+              onCite={cite}
+            />
+          </div>
 
           <div id="timeline" className="scroll-mt-20">
             <Timeline

@@ -85,13 +85,13 @@ function SectionLabel({ icon: Icon, children, count }) {
   )
 }
 
-export default function BriefingPanel({ deal, briefing, status, error, onGenerate, onAsk, onCite }) {
+export default function BriefingPanel({ deal, briefing, status, error, onGenerate, onAsk, onCite, embedded = false }) {
   const loading = status === 'loading'
   const risk = RISK[(briefing?.riskLevel || '').toLowerCase()]
   const hasBriefing = status === 'success' && briefing
 
   return (
-    <section className="card relative overflow-hidden" aria-label="Meeting Briefing">
+    <section className={cx('relative overflow-hidden', embedded ? 'bg-panel' : 'card')} aria-label="Meeting Briefing">
       <div
         className="pointer-events-none absolute -top-28 right-0 size-72 rounded-full blur-3xl"
         style={{ backgroundColor: 'var(--dm-brand-glow)' }}

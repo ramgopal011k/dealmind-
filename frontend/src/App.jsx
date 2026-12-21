@@ -18,7 +18,7 @@ import Login, { AuthFrame, ResetPassword } from './pages/Login'
 const demoWorkspace = {
   mode: 'demo',
   isDemo: true,
-  account: { workspace_name: 'Sample workspace', full_name: 'Demo user', email: '', role: 'Demo' },
+  account: { workspace_name: 'Sample workspace', full_name: 'Demo User', email: '', role: 'Demo' },
   path: (suffix) => suffix === '/' ? '/demo' : `/demo${suffix}`,
   api: {
     getDashboard: demo.dashboard,

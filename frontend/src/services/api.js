@@ -181,7 +181,12 @@ export function normalizeDeal(raw = {}) {
     employees: first(raw, 'employees', 'company_size') ?? '—',
     website: first(raw, 'website', 'domain') ?? '',
     summary: first(raw, 'summary', 'description', 'notes') ?? '',
-    healthScore: Number(first(raw, 'healthScore', 'health_score') ?? 0) || null,
+    healthScore: (() => {
+      const rawHealth = first(raw, 'healthScore', 'health_score')
+      if (rawHealth === undefined || rawHealth === null || rawHealth === '') return null
+      const parsed = Number(rawHealth)
+      return Number.isFinite(parsed) ? parsed : null
+    })(),
     createdAt: first(raw, 'createdAt', 'created_at') ?? null,
     lastInteractionAt:
       first(raw, 'lastInteractionAt', 'last_interaction_at', 'last_activity_at', 'updated_at') ?? null,
@@ -202,7 +207,10 @@ export function normalizeInteraction(raw = {}) {
     author: first(raw, 'author', 'created_by', 'user') ?? '',
     duration: first(raw, 'duration', 'duration_minutes') ?? null,
     tags: first(raw, 'tags') ?? [],
-    memoryStatus: (first(raw, 'memoryStatus', 'memory_status', 'sync_status') ?? 'synced').toLowerCase(),
+    memoryStatus: (
+      first(raw, 'memory_sync_status', 'memorySyncStatus', 'memoryStatus', 'memory_status', 'sync_status') ??
+      'not_configured'
+    ).toLowerCase(),
     company: first(raw, 'company', 'company_name') ?? null,
   }
 }

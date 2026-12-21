@@ -4,11 +4,12 @@ import {
   BrainCircuit,
   CircleAlert,
   Database,
+  FileText,
   ShieldAlert,
   Sparkles,
 } from 'lucide-react'
 import { useAsync } from '../lib/useAsync'
-import { useConnection } from '../lib/useConnection'
+import { useAgentDrawer, useConnection } from '../lib/useConnection'
 import { cx, formatCompact, formatDate, formatRelative, stageTone, statusTone } from '../lib/format'
 import { Badge, EmptyState, ErrorState, SectionCard, Skeleton } from '../components/primitives'
 import { ConcernsCategoryChart, MemorySyncDonut, RiskExposureChart } from '../components/Charts'
@@ -70,6 +71,7 @@ function StatCard({ label, value, hint, tone = 'neutral', icon: Icon, loading })
 
 export default function Intelligence() {
   const { isDemo, mode, path, api: { getIntelligence } } = useConnection()
+  const agent = useAgentDrawer()
   const { status, data, error, reload } = useAsync(getIntelligence, [mode])
   const loading = status === 'loading' && !data
 
@@ -306,8 +308,8 @@ export default function Intelligence() {
                           </p>
                         )}
 
-                        {(dealObjections.length > 0 || dealConcerns.length > 0) && (
-                          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line/60 pt-2.5">
+                          <div className="flex flex-wrap items-center gap-2">
                             {dealObjections.slice(0, 2).map((o) => (
                               <span
                                 key={o.id}
@@ -327,7 +329,33 @@ export default function Intelligence() {
                                 </span>
                               ))}
                           </div>
-                        )}
+                          <div className="ml-auto flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.preventDefault()
+                                e.stopPropagation()
+                                agent?.openAgent({ dealId: deal.id, tab: 'briefing' })
+                              }}
+                              className="btn btn-ghost h-8 px-2.5 text-[12.5px]"
+                            >
+                              <FileText className="size-3.5" aria-hidden="true" />
+                              Brief
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.preventDefault()
+                                e.stopPropagation()
+                                agent?.openAgent({ dealId: deal.id, tab: 'ask' })
+                              }}
+                              className="btn btn-accent h-8 px-2.5 text-[12.5px]"
+                            >
+                              <Sparkles className="size-3.5" aria-hidden="true" />
+                              Ask
+                            </button>
+                          </div>
+                        </div>
                       </Link>
                     </li>
                   )
