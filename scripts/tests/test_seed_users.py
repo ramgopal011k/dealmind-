@@ -75,6 +75,28 @@ def test_rejects_duplicate_csv_accounts(tmp_path):
         read_users(path)
 
 
+def test_accepts_owner_manager_rep_and_rejects_member(tmp_path):
+    valid = tmp_path / "valid.csv"
+    valid.write_text(
+        "name,email,company,role\n"
+        "Owner User,owner@example.invalid,Co,owner\n"
+        "Manager User,manager@example.invalid,Co,manager\n"
+        "Rep User,rep@example.invalid,Co,rep\n",
+        encoding="utf-8",
+    )
+    people = read_users(valid)
+    assert [person.role for person in people] == ["owner", "manager", "rep"]
+
+    legacy = tmp_path / "legacy.csv"
+    legacy.write_text(
+        "name,email,company,role\n"
+        "Old Member,old@example.invalid,Co,member\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ProvisionError, match="CSV line 2"):
+        read_users(legacy)
+
+
 def test_provisioning_stops_while_public_signup_is_enabled():
     def fake_supabase(request):
         assert request.method == "GET" and request.url.path.endswith("/settings")

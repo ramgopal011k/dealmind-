@@ -1,13 +1,21 @@
-"""The frozen table definitions for the initial workspace migration."""
+"""Table definitions for the workspace migrations and current schema."""
 
 from sqlalchemy import (
-    Boolean, CheckConstraint, Column, DateTime, ForeignKey, ForeignKeyConstraint, Index,
-    Integer, MetaData, Numeric, String, Table, Text, UniqueConstraint, Uuid, true,
+    JSON, Boolean, CheckConstraint, Column, Date, DateTime, ForeignKey, ForeignKeyConstraint,
+    Index, Integer, MetaData, Numeric, String, Table, Text, UniqueConstraint, Uuid, true,
 )
 
 
+ROLE_CHECK = "role IN ('owner', 'manager', 'rep')"
+SIGNAL_SEVERITY_CHECK = "severity IN ('low', 'medium', 'high')"
+SIGNAL_STATUS_CHECK = "status IN ('open', 'resolved', 'dismissed')"
+BRIEF_MODE_CHECK = "generation_mode IN ('ai', 'deterministic')"
+BRIEF_STATUS_CHECK = "status IN ('ready', 'updating', 'stale')"
+
+
 def workspace_schema(
-    schema: str | None, *, suffix: str = "", auth_foreign_key: bool = False
+    schema: str | None, *, suffix: str = "", auth_foreign_key: bool = False,
+    include_signals: bool = False,
 ) -> MetaData:
     metadata = MetaData(schema=schema)
     workspaces = Table(
@@ -20,8 +28,7 @@ def workspace_schema(
     if auth_foreign_key:
         auth_users = Table("users", metadata, Column("id", Uuid, primary_key=True), schema="auth")
         profile_id.append_foreign_key(ForeignKey(auth_users.c.id, ondelete="CASCADE"))
-    profiles = Table(
-        "profiles", metadata, profile_id,
+    profile_args = [
         Column("workspace_id", ForeignKey(workspaces.c.id), nullable=False),
         Column("email", String(320), nullable=False),
         Column("full_name", String(200), nullable=False),
@@ -30,7 +37,10 @@ def workspace_schema(
         Column("created_at", DateTime(timezone=True), nullable=False),
         UniqueConstraint("id", "workspace_id", name="uq_profiles_id_workspace"),
         Index("ix_profiles_workspace_id", "workspace_id"),
-    )
+    ]
+    if include_signals:
+        profile_args.append(CheckConstraint(ROLE_CHECK, name="ck_profiles_role"))
+    profiles = Table("profiles", metadata, profile_id, *profile_args)
     deals = Table(
         f"deals{suffix}", metadata,
         Column("id", Uuid, primary_key=True),
@@ -64,8 +74,7 @@ def workspace_schema(
         CheckConstraint("health_score BETWEEN 0 AND 100", name="ck_deals_health_score"),
         Index("ix_deals_workspace_id", "workspace_id"),
     )
-    Table(
-        f"interactions{suffix}", metadata,
+    interaction_args = [
         Column("id", Uuid, primary_key=True),
         Column("workspace_id", ForeignKey(workspaces.c.id), nullable=False),
         Column("deal_id", Uuid, nullable=False),
@@ -85,7 +94,13 @@ def workspace_schema(
             name="ck_interactions_type",
         ),
         Index("ix_interactions_workspace_deal", "workspace_id", "deal_id"),
-    )
+    ]
+    if include_signals:
+        interaction_args.extend([
+            UniqueConstraint("id", "workspace_id", "deal_id", name="uq_interactions_id_workspace_deal"),
+            Index("ix_interactions_workspace_timestamp", "workspace_id", "timestamp"),
+        ])
+    interactions = Table(f"interactions{suffix}", metadata, *interaction_args)
     Table(
         f"memory_banks{suffix}", metadata,
         Column("deal_id", Uuid, primary_key=True),
@@ -97,4 +112,125 @@ def workspace_schema(
         ),
         Index("ix_memory_banks_workspace_id", "workspace_id"),
     )
+    if include_signals:
+        Table(
+            "concerns", metadata,
+            Column("id", Uuid, primary_key=True),
+            Column("workspace_id", ForeignKey(workspaces.c.id), nullable=False),
+            Column("deal_id", Uuid, nullable=False),
+            Column("label", String(200), nullable=False),
+            Column("detail", Text, nullable=False),
+            Column("category", String(80), nullable=False),
+            Column("severity", String(32), nullable=False),
+            Column("status", String(32), nullable=False, server_default="open"),
+            Column("quote", Text, nullable=False),
+            Column("source_interaction_id", Uuid, nullable=False),
+            Column("owner_id", Uuid),
+            Column("due_date", Date),
+            Column("fingerprint", String(128), nullable=False),
+            Column("created_at", DateTime(timezone=True), nullable=False),
+            Column("updated_at", DateTime(timezone=True), nullable=False),
+            UniqueConstraint(
+                "workspace_id", "deal_id", "fingerprint",
+                name="uq_concerns_workspace_deal_fingerprint",
+            ),
+            ForeignKeyConstraint(
+                ("deal_id", "workspace_id"), (deals.c.id, deals.c.workspace_id),
+                name="fk_concerns_deal_workspace",
+            ),
+            ForeignKeyConstraint(
+                ("source_interaction_id", "workspace_id", "deal_id"),
+                (interactions.c.id, interactions.c.workspace_id, interactions.c.deal_id),
+                name="fk_concerns_interaction_workspace_deal",
+            ),
+            ForeignKeyConstraint(
+                ("owner_id", "workspace_id"), (profiles.c.id, profiles.c.workspace_id),
+                name="fk_concerns_owner_workspace",
+            ),
+            CheckConstraint(SIGNAL_SEVERITY_CHECK, name="ck_concerns_severity"),
+            CheckConstraint(SIGNAL_STATUS_CHECK, name="ck_concerns_status"),
+            Index("ix_concerns_workspace_deal_status", "workspace_id", "deal_id", "status"),
+            Index("ix_concerns_workspace_status", "workspace_id", "status"),
+        )
+        Table(
+            "objections", metadata,
+            Column("id", Uuid, primary_key=True),
+            Column("workspace_id", ForeignKey(workspaces.c.id), nullable=False),
+            Column("deal_id", Uuid, nullable=False),
+            Column("label", String(200), nullable=False),
+            Column("detail", Text, nullable=False),
+            Column("severity", String(32), nullable=False),
+            Column("status", String(32), nullable=False, server_default="open"),
+            Column("quote", Text, nullable=False),
+            Column("source_interaction_id", Uuid, nullable=False),
+            Column("owner_id", Uuid),
+            Column("due_date", Date),
+            Column("fingerprint", String(128), nullable=False),
+            Column("created_at", DateTime(timezone=True), nullable=False),
+            Column("updated_at", DateTime(timezone=True), nullable=False),
+            UniqueConstraint(
+                "workspace_id", "deal_id", "fingerprint",
+                name="uq_objections_workspace_deal_fingerprint",
+            ),
+            ForeignKeyConstraint(
+                ("deal_id", "workspace_id"), (deals.c.id, deals.c.workspace_id),
+                name="fk_objections_deal_workspace",
+            ),
+            ForeignKeyConstraint(
+                ("source_interaction_id", "workspace_id", "deal_id"),
+                (interactions.c.id, interactions.c.workspace_id, interactions.c.deal_id),
+                name="fk_objections_interaction_workspace_deal",
+            ),
+            ForeignKeyConstraint(
+                ("owner_id", "workspace_id"), (profiles.c.id, profiles.c.workspace_id),
+                name="fk_objections_owner_workspace",
+            ),
+            CheckConstraint(SIGNAL_SEVERITY_CHECK, name="ck_objections_severity"),
+            CheckConstraint(SIGNAL_STATUS_CHECK, name="ck_objections_status"),
+            Index("ix_objections_workspace_deal_status", "workspace_id", "deal_id", "status"),
+            Index("ix_objections_workspace_status", "workspace_id", "status"),
+        )
+        Table(
+            "briefs", metadata,
+            Column("deal_id", Uuid, primary_key=True),
+            Column("workspace_id", ForeignKey(workspaces.c.id), nullable=False),
+            Column("content", JSON, nullable=False),
+            Column("source_latest_interaction_id", Uuid),
+            Column("source_interaction_count", Integer, nullable=False, server_default="0"),
+            Column("generation_mode", String(32), nullable=False),
+            Column("status", String(32), nullable=False, server_default="ready"),
+            Column("generated_at", DateTime(timezone=True), nullable=False),
+            Column("updated_at", DateTime(timezone=True), nullable=False),
+            ForeignKeyConstraint(
+                ("deal_id", "workspace_id"), (deals.c.id, deals.c.workspace_id),
+                name="fk_briefs_deal_workspace",
+            ),
+            ForeignKeyConstraint(
+                ("source_latest_interaction_id", "workspace_id", "deal_id"),
+                (interactions.c.id, interactions.c.workspace_id, interactions.c.deal_id),
+                name="fk_briefs_interaction_workspace_deal",
+            ),
+            CheckConstraint("source_interaction_count >= 0", name="ck_briefs_source_count"),
+            CheckConstraint(BRIEF_MODE_CHECK, name="ck_briefs_generation_mode"),
+            CheckConstraint(BRIEF_STATUS_CHECK, name="ck_briefs_status"),
+            Index("ix_briefs_workspace_id", "workspace_id"),
+        )
+        Table(
+            "ai_usage", metadata,
+            Column("workspace_id", ForeignKey(workspaces.c.id), primary_key=True, nullable=False),
+            Column("user_id", Uuid, primary_key=True, nullable=False),
+            Column("usage_date", Date, primary_key=True, nullable=False),
+            Column("ask_count", Integer, nullable=False, server_default="0"),
+            Column("auto_brief_count", Integer, nullable=False, server_default="0"),
+            Column("manual_brief_count", Integer, nullable=False, server_default="0"),
+            Column("updated_at", DateTime(timezone=True), nullable=False),
+            ForeignKeyConstraint(
+                ("user_id", "workspace_id"), (profiles.c.id, profiles.c.workspace_id),
+                name="fk_ai_usage_profile_workspace",
+            ),
+            CheckConstraint("ask_count >= 0", name="ck_ai_usage_ask_count"),
+            CheckConstraint("auto_brief_count >= 0", name="ck_ai_usage_auto_brief_count"),
+            CheckConstraint("manual_brief_count >= 0", name="ck_ai_usage_manual_brief_count"),
+            Index("ix_ai_usage_workspace_date", "workspace_id", "usage_date"),
+        )
     return metadata
