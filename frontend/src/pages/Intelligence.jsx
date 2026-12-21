@@ -70,7 +70,7 @@ function StatCard({ label, value, hint, tone = 'neutral', icon: Icon, loading })
   )
 }
 
-export default function Intelligence() {
+export default function Intelligence({ embedded = false } = {}) {
   const { isDemo, mode, path, api: { getIntelligence } } = useConnection()
   const agent = useAgentDrawer()
   const { status, data, error, reload } = useAsync(getIntelligence, [mode])
@@ -119,24 +119,37 @@ export default function Intelligence() {
     .sort((a, b) => b.count - a.count)
 
   return (
-    <div className="mx-auto max-w-[1440px] space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="font-display text-[26px] leading-tight font-bold tracking-[-0.03em] text-ink">
-              AI Intelligence
-            </h1>
-            {isDemo && <span className="sample-tag">Sample data</span>}
+    <div className={embedded ? 'space-y-5' : 'mx-auto max-w-[1440px] space-y-5'}>
+      {!embedded ? (
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="font-display text-[26px] leading-tight font-bold tracking-[-0.03em] text-ink">
+                AI Intelligence
+              </h1>
+              {isDemo && <span className="sample-tag">Sample data</span>}
+            </div>
+            <p className="mt-1 text-[13.5px] text-ink-3">
+              Portfolio-wide Concerns, Objections, risk exposure, and Memory Sync health.
+            </p>
           </div>
-          <p className="mt-1 text-[13.5px] text-ink-3">
-            Portfolio-wide Concerns, Objections, risk exposure, and Memory Sync health.
-          </p>
+          <Link to={path('/deals')} className="btn btn-ghost">
+            Open pipeline
+            <ArrowUpRight className="size-4" />
+          </Link>
         </div>
-        <Link to={path('/deals')} className="btn btn-ghost">
-          Open pipeline
-          <ArrowUpRight className="size-4" />
-        </Link>
-      </div>
+      ) : (
+        <div className="flex items-center justify-between gap-3 border-t border-line pt-5">
+          <div>
+            <h2 className="font-display text-[19px] font-bold tracking-[-0.02em] text-ink">
+              Concerns, Objections &amp; Memory Sync
+            </h2>
+            <p className="mt-0.5 text-[13px] text-ink-3">
+              Risk exposure, recurring themes, and open blockers across your workspace.
+            </p>
+          </div>
+        </div>
+      )}
 
       {status === 'error' ? (
         <div className="card">
@@ -148,15 +161,17 @@ export default function Intelligence() {
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard
-              label="Value at risk"
-              value={formatCompact(atRiskValue)}
-              hint={`${atRisk.length} deal${atRisk.length === 1 ? '' : 's'} marked At Risk`}
-              tone="bad"
-              icon={CircleAlert}
-              loading={loading}
-            />
+          <div className={cx('grid grid-cols-1 gap-4', embedded ? 'sm:grid-cols-3' : 'sm:grid-cols-2 xl:grid-cols-4')}>
+            {!embedded && (
+              <StatCard
+                label="Value at risk"
+                value={formatCompact(atRiskValue)}
+                hint={`${atRisk.length} deal${atRisk.length === 1 ? '' : 's'} marked At Risk`}
+                tone="bad"
+                icon={CircleAlert}
+                loading={loading}
+              />
+            )}
             <StatCard
               label="Open objections"
               value={openObjections.length}

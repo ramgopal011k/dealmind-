@@ -14,7 +14,7 @@ export default function NotFound() {
           description="The route you followed does not exist in this build."
           action={
             <Link to={path('/')} className="btn btn-primary">
-              Back to dashboard
+              Back to Today
             </Link>
           }
         />

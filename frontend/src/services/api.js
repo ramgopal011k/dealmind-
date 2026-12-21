@@ -226,6 +226,7 @@ export function normalizeDeal(raw = {}) {
     interactionCount: Number(first(raw, 'interactionCount', 'interaction_count') ?? 0),
     openObjections: Number(first(raw, 'openObjections', 'open_objections') ?? 0),
     openConcerns: Number(first(raw, 'openConcerns', 'open_concerns') ?? 0),
+    riskLevel: first(raw, 'riskLevel', 'risk_level') ?? null,
   }
 }
 
