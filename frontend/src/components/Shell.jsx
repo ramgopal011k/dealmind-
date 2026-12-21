@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
+  BarChart3,
   Bell,
-  BrainCircuit,
+  Briefcase,
   ChevronRight,
   CircleAlert,
   Command,
   Database,
-  LayoutDashboard,
+  LayoutList,
   LogIn,
   LogOut,
   Menu,
@@ -15,7 +16,6 @@ import {
   Plus,
   Search,
   Settings,
-  Users,
   X,
 } from 'lucide-react'
 import { cx, formatCompact, formatRelative, initials, statusTone } from '../lib/format'
@@ -29,9 +29,10 @@ import AgentDrawer from './AgentDrawer'
 /* -------------------------------------------------------------------- nav */
 
 const NAV = [
-  { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { to: '/deals', label: 'Deals', icon: Users },
-  { to: '/intelligence', label: 'AI Intelligence', icon: BrainCircuit },
+  { to: '/', label: 'Today', icon: LayoutList, end: true },
+  { to: '/deals', label: 'Deals', icon: Briefcase },
+  { to: '/portfolio', label: 'Portfolio', icon: BarChart3 },
+  { to: '/settings', label: 'Settings', icon: Settings },
 ]
 
 /* ----------------------------------------------------------------- sidebar */
@@ -82,11 +83,6 @@ function SidebarContent({ onNavigate }) {
                   <>
                     <Icon className={cx('size-[18px] shrink-0', isActive ? 'text-brand-2' : 'text-ink-3')} />
                     <span className="flex-1 truncate">{label}</span>
-                    {label === 'AI Intelligence' && (
-                      <span className="rounded-md border border-brand-border bg-brand-soft px-1.5 py-0.5 text-[11.5px] font-semibold tracking-wide text-brand-2">
-                        AI
-                      </span>
-                    )}
                   </>
                 )}
               </NavLink>
@@ -94,29 +90,6 @@ function SidebarContent({ onNavigate }) {
           ))}
         </ul>
       </nav>
-
-      <div className="mt-6 px-3">
-        <p className="eyebrow px-2.5 pb-2">Account</p>
-        <NavLink
-          to={path('/settings')}
-          onClick={onNavigate}
-          className={({ isActive }) =>
-            cx(
-              'flex h-10 items-center gap-3 rounded-lg px-2.5 text-[14px] transition-colors',
-              isActive
-                ? 'bg-brand-soft font-semibold text-ink shadow-[inset_0_0_0_1px_var(--dm-brand-border)]'
-                : 'font-medium text-ink-2 hover:bg-hover hover:text-ink',
-            )
-          }
-        >
-          {({ isActive }) => (
-            <>
-              <Settings className={cx('size-[18px] shrink-0', isActive ? 'text-brand-2' : 'text-ink-3')} />
-              <span>Settings</span>
-            </>
-          )}
-        </NavLink>
-      </div>
 
       <div className="mt-auto border-t border-line p-3">
         <Link
@@ -320,14 +293,14 @@ function Notifications() {
             <p className="text-[14px] font-semibold text-ink">Alerts are not wired yet</p>
             <p className="mt-1.5 text-[13px] leading-relaxed text-ink-3">
               Deal-risk and memory-sync alerts will appear here once the notifications endpoint ships. Current
-              concerns and objections are available on AI Intelligence.
+              concerns and objections are available on Portfolio.
             </p>
             <Link
-              to={path('/intelligence')}
+              to={path('/portfolio')}
               onClick={() => setOpen(false)}
               className="mt-3 inline-flex text-[13px] font-medium text-brand-2 hover:underline"
             >
-              Open AI Intelligence →
+              Open Portfolio →
             </Link>
           </div>
         </div>
@@ -523,10 +496,11 @@ function DemoBanner() {
 }
 
 const TITLES = [
-  { match: /^\/$/, title: 'Dashboard' },
+  { match: /^\/$/, title: 'Today' },
   { match: /^\/deals\/[^/]+/, title: 'Deal details' },
   { match: /^\/deals/, title: 'Deals' },
-  { match: /^\/intelligence/, title: 'AI Intelligence' },
+  { match: /^\/portfolio/, title: 'Portfolio' },
+  { match: /^\/intelligence/, title: 'Portfolio' },
   { match: /^\/settings/, title: 'Settings' },
 ]
 

@@ -105,7 +105,7 @@ function DealRow({ deal }) {
   )
 }
 
-export default function Dashboard() {
+export default function Dashboard({ embedded = false } = {}) {
   const navigate = useNavigate()
   const { isDemo, mode, path, api: { getDashboard } } = useConnection()
   const { status, data, error, reload } = useAsync(getDashboard, [mode])
@@ -139,31 +139,32 @@ export default function Dashboard() {
   })
 
   return (
-    <div className="mx-auto max-w-[1440px] space-y-5">
-      {/* header */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="font-display text-[26px] leading-tight font-bold tracking-[-0.03em] text-ink">
-              Dashboard
-            </h1>
-            {isDemo && <span className="sample-tag">Sample data</span>}
+    <div className={embedded ? 'space-y-5' : 'mx-auto max-w-[1440px] space-y-5'}>
+      {!embedded && (
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="font-display text-[26px] leading-tight font-bold tracking-[-0.03em] text-ink">
+                Dashboard
+              </h1>
+              {isDemo && <span className="sample-tag">Sample data</span>}
+            </div>
+            <p className="mt-1 text-[13.5px] text-ink-3">
+              {today} · {openDeals.length} open deals · {formatCompact(pipelineValue)} active pipeline
+            </p>
           </div>
-          <p className="mt-1 text-[13.5px] text-ink-3">
-            {today} · {openDeals.length} open deals · {formatCompact(pipelineValue)} active pipeline
-          </p>
+          <div className="flex items-center gap-2.5">
+            <Link to={path('/deals')} className="btn btn-ghost">
+              View all deals
+              <ArrowUpRight className="size-4" />
+            </Link>
+            <button type="button" onClick={() => navigate(path('/deals?new=1'))} className="btn btn-primary">
+              <Plus className="size-4" />
+              New deal
+            </button>
+          </div>
         </div>
-        <div className="flex items-center gap-2.5">
-          <Link to={path('/deals')} className="btn btn-ghost">
-            View all deals
-            <ArrowUpRight className="size-4" />
-          </Link>
-          <button type="button" onClick={() => navigate(path('/deals?new=1'))} className="btn btn-primary">
-            <Plus className="size-4" />
-            New deal
-          </button>
-        </div>
-      </div>
+      )}
 
       {failed ? (
         <div className="card">

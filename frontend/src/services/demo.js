@@ -23,6 +23,14 @@ const money = (value) =>
     maximumFractionDigits: 0,
   }).format(value)
 
+export const SAMPLE_ONBOARDING_NOTE = {
+  company: 'Acme Technologies',
+  title: 'Discovery call — Priya Nair, Sandeep Rao',
+  type: 'meeting',
+  content:
+    'Priya Nair (VP Engineering) and Sandeep Rao (Security Lead) walked through the current renewal process. 60 engineers, renewals tracked in spreadsheets; three renewals were missed last quarter. Priya wants a single view of renewal risk and an owner for every account. Sandeep joined late and asked whether customer data ever leaves our environment.',
+}
+
 export const samplePortfolio = () => ({
   deals: [
     {
@@ -169,9 +177,8 @@ export const samplePortfolio = () => ({
       date: iso(50, 11),
       duration: 42,
       author: 'Rhea Kapoor',
-      title: 'Discovery call — Priya Nair, Sandeep Rao',
-      content:
-        'Priya Nair (VP Engineering) and Sandeep Rao (Security Lead) walked through the current renewal process. 60 engineers, renewals tracked in spreadsheets; three renewals were missed last quarter. Priya wants a single view of renewal risk and an owner for every account. Sandeep joined late and asked whether customer data ever leaves our environment.',
+      title: SAMPLE_ONBOARDING_NOTE.title,
+      content: SAMPLE_ONBOARDING_NOTE.content,
       memoryStatus: 'synced',
       tags: ['discovery', 'security'],
     },

@@ -3,15 +3,15 @@ import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'rea
 import Shell from './components/Shell'
 import { InteractionViewerProvider } from './components/Quote'
 import { ToastProvider } from './components/primitives'
-import { SessionContext, WorkspaceContext, useSession } from './lib/useConnection'
+import { SessionContext, WorkspaceContext, useConnection, useSession } from './lib/useConnection'
 import { ThemeProvider } from './lib/useTheme'
 import { useAsync } from './lib/useAsync'
 import { API_BASE, getAccount, signOut, subscribeSession, workspaceApi } from './services/api'
 import { demo } from './services/demo'
-import Dashboard from './pages/Dashboard'
+import Today from './pages/Today'
 import Deals from './pages/Deals'
 import DealDetail from './pages/DealDetail'
-import Intelligence from './pages/Intelligence'
+import Portfolio from './pages/Portfolio'
 import Settings from './pages/Settings'
 import NotFound from './pages/NotFound'
 import Login, { AuthFrame, ResetPassword } from './pages/Login'
@@ -88,7 +88,7 @@ function PrivateWorkspace() {
       </AuthFrame>
     )
   }
-  if (!workspace) return <AuthFrame title="Opening workspace" description="Checking your account access." />
+  if (!workspace) return <AuthFrame title="Opening workspace" description="Checking your workspace access." />
   return (
     <WorkspaceContext.Provider key={`${userId}:${workspace.account.workspace_id}`} value={workspace}>
       <Shell />
@@ -96,13 +96,19 @@ function PrivateWorkspace() {
   )
 }
 
+function RedirectToPortfolio() {
+  const { path } = useConnection()
+  return <Navigate to={path('/portfolio')} replace />
+}
+
 function workspaceRoutes() {
   return (
     <>
-      <Route index element={<Dashboard />} />
+      <Route index element={<Today />} />
       <Route path="deals" element={<Deals />} />
       <Route path="deals/:id" element={<DealDetail />} />
-      <Route path="intelligence" element={<Intelligence />} />
+      <Route path="portfolio" element={<Portfolio />} />
+      <Route path="intelligence" element={<RedirectToPortfolio />} />
       <Route path="settings" element={<Settings />} />
       <Route path="*" element={<NotFound />} />
     </>
