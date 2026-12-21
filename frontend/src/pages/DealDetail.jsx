@@ -209,7 +209,7 @@ function EditDealModal({ open, deal, onClose, onSave }) {
       open={open}
       onClose={saving ? undefined : onClose}
       title="Edit deal"
-      description="Update deal attributes, stage, status, and account context."
+      description="Update deal attributes, stage, status, and customer company context."
       size="lg"
       footer={
         <>

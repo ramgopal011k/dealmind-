@@ -152,7 +152,7 @@ export default function BriefingPanel({
 
       {status === 'error' && !hasBriefing ? (
         <ErrorState
-          title="Briefing could not be generated"
+          title="Brief could not be generated"
           message={error?.message || 'The AI service did not respond.'}
           onRetry={onGenerate}
         />
@@ -173,7 +173,7 @@ export default function BriefingPanel({
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
             <button type="button" onClick={onGenerate} className="btn btn-primary">
               <FileText className="size-4" aria-hidden="true" />
-              Generate briefing
+              Generate Brief
             </button>
             <button type="button" onClick={() => onAsk?.('What should I discuss in the next meeting?')} className="btn btn-ghost">
               Ask instead

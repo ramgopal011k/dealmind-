@@ -36,7 +36,7 @@ jobs:
         run: python -m pytest -q
 
       - name: Run script tests
-        run: python -m pytest -q scripts/tests/test_seed_users.py
+        run: python -m pytest -q scripts/tests
 
   frontend:
     name: Frontend lint, build, tests, and demo smoke
