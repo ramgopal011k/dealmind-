@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
 import Shell from './components/Shell'
+import { InteractionViewerProvider } from './components/Quote'
 import { ToastProvider } from './components/primitives'
 import { SessionContext, WorkspaceContext, useSession } from './lib/useConnection'
 import { ThemeProvider } from './lib/useTheme'
@@ -109,15 +110,17 @@ export default function App() {
     <ThemeProvider>
       <BrowserRouter>
         <ToastProvider>
-          <Routes>
-            <Route path="demo" element={<DemoWorkspace />}>{workspaceRoutes()}</Route>
-            <Route element={<AccountRoutes />}>
-              <Route path="login" element={<Login key="signin" initialMode="signin" />} />
-              <Route path="signup" element={<Login key="signup" initialMode="signup" />} />
-              <Route path="reset-password" element={<ResetPassword />} />
-              <Route element={<PrivateWorkspace />}>{workspaceRoutes()}</Route>
-            </Route>
-          </Routes>
+          <InteractionViewerProvider>
+            <Routes>
+              <Route path="demo" element={<DemoWorkspace />}>{workspaceRoutes()}</Route>
+              <Route element={<AccountRoutes />}>
+                <Route path="login" element={<Login key="signin" initialMode="signin" />} />
+                <Route path="signup" element={<Login key="signup" initialMode="signup" />} />
+                <Route path="reset-password" element={<ResetPassword />} />
+                <Route element={<PrivateWorkspace />}>{workspaceRoutes()}</Route>
+              </Route>
+            </Routes>
+          </InteractionViewerProvider>
         </ToastProvider>
       </BrowserRouter>
     </ThemeProvider>

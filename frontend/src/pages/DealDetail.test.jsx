@@ -166,12 +166,18 @@ describe('DealDetail state reset and citation highlight cleanup', () => {
       expect(screen.getByTestId('location-state').textContent).toBe('null')
     })
 
-    // Highlight flashes on the cited article
+    // Highlight stays persistently on the cited article until dismissed
     const citedArticle = screen.getByText('Customer needs SOC2 summary before signing.').closest('article')
     expect(citedArticle.className).toContain('bg-brand-soft')
 
     await act(async () => {
-      vi.advanceTimersByTime(2000)
+      vi.advanceTimersByTime(3000)
+    })
+    expect(citedArticle.className).toContain('bg-brand-soft')
+
+    const dismissButton = screen.getByRole('button', { name: 'Dismiss highlight' })
+    await act(async () => {
+      dismissButton.click()
     })
     expect(citedArticle.className).not.toContain('bg-brand-soft')
   })

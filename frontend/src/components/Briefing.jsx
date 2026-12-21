@@ -6,12 +6,12 @@ import {
   CircleDot,
   FileText,
   RefreshCw,
-  Sparkles,
   Target,
 } from 'lucide-react'
-import { cx, formatDate, formatTime, interactionLabel } from '../lib/format'
+import { cx, formatDate, formatTime } from '../lib/format'
 import { Badge, ErrorState, Skeleton } from './primitives'
 import { CiteChip } from './Cite'
+import { Quote } from './Quote'
 
 const RISK = {
   high: { tone: 'bad', label: 'High risk' },
@@ -44,7 +44,7 @@ function Generating({ count }) {
   return (
     <div className="px-5 py-6">
       <div className="flex items-center gap-2.5 text-[13.5px] text-brand-2">
-        <Sparkles className="size-4 animate-pulse" />
+        <RefreshCw className="size-4 animate-spin" aria-hidden="true" />
         <span className="font-semibold">{STEPS[step]}</span>
       </div>
       <p className="mt-1 text-[12.5px] text-ink-3">
@@ -85,29 +85,35 @@ function SectionLabel({ icon: Icon, children, count }) {
   )
 }
 
-export default function BriefingPanel({ deal, briefing, status, error, onGenerate, onAsk, onCite, embedded = false }) {
+export default function BriefingPanel({
+  deal,
+  interactions,
+  briefing,
+  status,
+  error,
+  onGenerate,
+  onAsk,
+  onCite,
+  embedded = false,
+}) {
   const loading = status === 'loading'
   const risk = RISK[(briefing?.riskLevel || '').toLowerCase()]
   const hasBriefing = status === 'success' && briefing
+  const interactionList = interactions ?? deal?.interactions ?? []
+  const interactionMap = new Map(interactionList.map((item) => [item.id, item]))
 
   return (
-    <section className={cx('relative overflow-hidden', embedded ? 'bg-panel' : 'card')} aria-label="Meeting Briefing">
-      <div
-        className="pointer-events-none absolute -top-28 right-0 size-72 rounded-full blur-3xl"
-        style={{ backgroundColor: 'var(--dm-brand-glow)' }}
-        aria-hidden="true"
-      />
-
+    <section className={cx('relative overflow-hidden', embedded ? 'bg-panel' : 'card')} aria-label="Brief">
       <header className="relative flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
         <div className="flex items-center gap-3">
           <span className="flex size-8 items-center justify-center rounded-lg border border-brand-border bg-brand-soft">
-            <Sparkles className="size-4 text-brand-2" />
+            <FileText className="size-4 text-brand-2" aria-hidden="true" />
           </span>
           <div>
-            <h2 className="font-display text-[15px] font-semibold text-ink">Meeting Briefing</h2>
+            <h2 className="font-display text-[15px] font-semibold text-ink">Brief</h2>
             <p className="text-[12.5px] text-ink-3">
               {hasBriefing
-                ? `Generated ${formatDate(briefing.generatedAt)}, ${formatTime(briefing.generatedAt)} · ${deal.interactions?.length ?? 0} interactions`
+                ? `Generated ${formatDate(briefing.generatedAt)}, ${formatTime(briefing.generatedAt)} · ${interactionList.length} interactions`
                 : 'Grounded in this deal’s recorded interactions'}
             </p>
           </div>
@@ -138,18 +144,18 @@ export default function BriefingPanel({ deal, briefing, status, error, onGenerat
       ) : !hasBriefing ? (
         <div className="relative px-6 py-10 text-center">
           <span className="mx-auto flex size-12 items-center justify-center rounded-xl border border-brand-border bg-brand-soft">
-            <Sparkles className="size-5 text-brand-2" />
+            <FileText className="size-5 text-brand-2" aria-hidden="true" />
           </span>
           <h3 className="mt-4 font-display text-[18px] font-semibold tracking-[-0.02em] text-ink">
             Prepare for your next meeting
           </h3>
           <p className="mx-auto mt-2 max-w-md text-[13.5px] leading-relaxed text-ink-2">
             DealMind reads every recorded interaction on {deal.company} — concerns, postponements, and open
-            objections — and builds a Meeting Briefing backed by clickable citations.
+            objections — and builds a Brief backed by clickable Customer Quotes.
           </p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
             <button type="button" onClick={onGenerate} className="btn btn-primary">
-              <Sparkles className="size-4" />
+              <FileText className="size-4" aria-hidden="true" />
               Generate briefing
             </button>
             <button type="button" onClick={() => onAsk?.('What should I discuss in the next meeting?')} className="btn btn-ghost">
@@ -193,6 +199,15 @@ export default function BriefingPanel({ deal, briefing, status, error, onGenerat
                         <div className="min-w-0">
                           <p className="text-[13.5px] font-semibold text-ink">{c.label}</p>
                           {c.detail && <p className="mt-0.5 text-[13px] leading-relaxed text-ink-2">{c.detail}</p>}
+                          {c.quote && (
+                            <Quote
+                              className="mt-1.5"
+                              quote={c.quote}
+                              interactionId={c.sourceInteractionIds?.[0]}
+                              interaction={interactionMap.get(c.sourceInteractionIds?.[0])}
+                              onClick={onCite}
+                            />
+                          )}
                           <div className="mt-2 flex flex-wrap items-center gap-1.5">
                             {(c.sourceInteractionIds ?? []).map((id) => (
                               <CiteChip key={id} id={id} onClick={onCite} />
@@ -244,6 +259,15 @@ export default function BriefingPanel({ deal, briefing, status, error, onGenerat
                         <CircleDot className="mt-0.5 size-3.5 shrink-0 text-bad-ink" />
                         <div className="min-w-0">
                           <p className="text-[13.5px] leading-snug text-ink">{o.label}</p>
+                          {o.quote && (
+                            <Quote
+                              className="mt-1.5"
+                              quote={o.quote}
+                              interactionId={o.sourceInteractionIds?.[0]}
+                              interaction={interactionMap.get(o.sourceInteractionIds?.[0])}
+                              onClick={onCite}
+                            />
+                          )}
                           <div className="mt-2 flex flex-wrap gap-1.5">
                             {(o.sourceInteractionIds ?? []).map((id) => (
                               <CiteChip key={id} id={id} onClick={onCite} />
@@ -303,21 +327,33 @@ export default function BriefingPanel({ deal, briefing, status, error, onGenerat
 
           {briefing.references?.length > 0 && (
             <div className="border-t border-line pt-4">
-              <SectionLabel icon={FileText}>Supporting citations</SectionLabel>
-              <ul className="space-y-2">
-                {briefing.references.map((ref, i) => (
-                  <li key={`${ref.interactionId}-${i}`} className="flex items-start gap-2.5">
-                    <CiteChip id={ref.interactionId} onClick={onCite} />
-                    <div className="min-w-0 flex-1">
-                      <p className="line-clamp-2 text-[13px] leading-relaxed text-ink-2">{ref.quote}</p>
+              <SectionLabel icon={FileText}>Supporting customer quotes</SectionLabel>
+              <ul className="space-y-3">
+                {briefing.references.map((ref, i) => {
+                  const source = interactionMap.get(ref.interactionId)
+                  if (ref.quote) {
+                    return (
+                      <li key={`${ref.interactionId}-${i}`}>
+                        <Quote
+                          quote={ref.quote}
+                          interactionId={ref.interactionId}
+                          interaction={source}
+                          type={ref.type}
+                          date={ref.date}
+                          onClick={onCite}
+                        />
+                      </li>
+                    )
+                  }
+                  return (
+                    <li key={`${ref.interactionId}-${i}`} className="flex items-start gap-2.5">
+                      <CiteChip id={ref.interactionId} onClick={onCite} />
                       {ref.date && (
-                        <p className="mt-0.5 text-[12px] text-ink-3">
-                          {interactionLabel(ref.type || '')} · {formatDate(ref.date)}
-                        </p>
+                        <p className="text-[12px] text-ink-3">{formatDate(ref.date)}</p>
                       )}
-                    </div>
-                  </li>
-                ))}
+                    </li>
+                  )
+                })}
               </ul>
             </div>
           )}
