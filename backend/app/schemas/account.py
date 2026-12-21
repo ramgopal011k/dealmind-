@@ -1,6 +1,10 @@
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel
+
+
+UserRole = Literal["owner", "manager", "rep"]
 
 
 class Account(BaseModel):
@@ -9,4 +13,4 @@ class Account(BaseModel):
     workspace_name: str
     email: str
     full_name: str
-    role: str
+    role: UserRole

@@ -54,7 +54,7 @@ def signed_client(settings, monkeypatch):
             connection.execute(database.profiles.insert(), [
                 {
                     "id": user, "workspace_id": workspace, "email": email,
-                    "full_name": name, "role": "member", "active": active, "created_at": now,
+                    "full_name": name, "role": "rep", "active": active, "created_at": now,
                 }
                 for user, workspace, email, name, active in (
                     (user_id, TEST_WORKSPACE, "one@example.invalid", "First user", True),
@@ -73,7 +73,7 @@ def test_verified_token_selects_database_workspace_and_ignores_user_metadata(sig
     assert profile.headers["cache-control"] == "private, no-store"
     assert profile.json() == {
         "id": str(user_id), "workspace_id": str(TEST_WORKSPACE), "workspace_name": "Test workspace",
-        "email": "one@example.invalid", "full_name": "First user", "role": "member",
+        "email": "one@example.invalid", "full_name": "First user", "role": "rep",
     }
     own = client.post("/api/deals", headers=first_headers, json=DEAL_INPUT)
     other = client.post("/api/deals", headers=signed(other_id), json={**DEAL_INPUT, "company_name": "Other Company"})
@@ -209,7 +209,7 @@ def test_self_signup_blocks_inactive_profile_and_missing_email(signup_client):
             workspace_id=TEST_WORKSPACE,
             email="inactive@example.invalid",
             full_name="Inactive user",
-            role="member",
+            role="rep",
             active=False,
             created_at=now,
         ))

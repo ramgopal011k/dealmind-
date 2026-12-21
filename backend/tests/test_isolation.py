@@ -87,7 +87,7 @@ def test_owner_and_memory_bank_are_scoped_and_foreign_keys_match_workspace(setti
         with database.engine.begin() as connection:
             connection.execute(database.profiles.insert(), [
                 {
-                    "id": profile_id, "workspace_id": workspace_id, "role": "member",
+                    "id": profile_id, "workspace_id": workspace_id, "role": "rep",
                     "email": email, "full_name": name, "created_at": now,
                 }
                 for profile_id, workspace_id, email, name in (

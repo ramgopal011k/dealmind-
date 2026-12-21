@@ -10,26 +10,11 @@ from ..schemas.portfolio import (
     Dashboard, DashboardMetrics, DealDetail, DealPriority, Intelligence, MemoryCounts, PipelineStage,
     PortfolioSignal, RecentInteraction, Signal,
 )
+from .signal_service import (
+    CONCERN, NEGATION, NEGATIVE, OBJECTION, POSTPONEMENT, RESOLUTION, TOPIC,
+)
 
 
-CONCERN = re.compile(r"\b(concerns?|security review|compliance review|data residency)\b", re.I)
-TOPIC_PATTERN = r"security review|compliance review|data residency|vendor approval|security|privacy|budget|pricing|legal|contract|procurement"
-TOPIC = re.compile(rf"\b(?:{TOPIC_PATTERN})\b", re.I)
-OBJECTION = re.compile(
-    r"\b(?:unresolved (?:objections?|concerns?|requirements?)|has not approved|will not proceed|"
-    r"(?:approval|review|deal|purchase|contract|procurement) (?:(?:is|was|remains) )?blocked|"
-    rf"blocked (?:by|on) (?:the )?(?:{TOPIC_PATTERN}))\b",
-    re.I,
-)
-RESOLUTION = re.compile(
-    rf"\b(?:(?P<subject>{TOPIC_PATTERN})(?: (?:objection|concern|requirements?))?"
-    r" (?:(?:was|is|has been|were|are) )?(?:resolved|approved|cleared)|"
-    rf"(?<!not )(?<!not yet )(?:resolved|approved|cleared) (?:the )?(?P<object>{TOPIC_PATTERN}))\b",
-    re.I,
-)
-POSTPONEMENT = re.compile(r"\b(postponed|deferred|rescheduled|delayed)\b", re.I)
-NEGATIVE = re.compile(r"\b(negative feedback|unhappy|dissatisfied|disappointed)\b", re.I)
-NEGATION = re.compile(r"\b(?:no|never|(?:was|were|did|is|are) not)\b", re.I)
 CLOSED_STAGES = {"closed won", "closed lost"}
 
 

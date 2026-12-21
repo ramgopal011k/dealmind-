@@ -13,6 +13,7 @@ from .schema_v2 import workspace_schema
 from .schemas.account import Account
 from .schemas.deal import Deal, DealCreate
 from .schemas.interaction import Interaction, InteractionCreate, MemorySyncStatus
+from .schemas.signal import ConcernRecord, ObjectionRecord, SignalStatus
 
 
 class Database:
@@ -35,17 +36,27 @@ class Database:
             )
             event.listen(self.engine, "connect", self._enable_foreign_keys)
 
-        self.metadata = workspace_schema(self.schema, auth_foreign_key=bool(self.schema))
+        self.metadata = workspace_schema(
+            self.schema, auth_foreign_key=bool(self.schema), include_signals=True
+        )
         prefix = f"{self.schema}." if self.schema else ""
         self.workspaces = self.metadata.tables[f"{prefix}workspaces"]
         self.profiles = self.metadata.tables[f"{prefix}profiles"]
         self.deals = self.metadata.tables[f"{prefix}deals"]
         self.interactions = self.metadata.tables[f"{prefix}interactions"]
         self.memory_banks = self.metadata.tables[f"{prefix}memory_banks"]
+        self.concerns = self.metadata.tables[f"{prefix}concerns"]
+        self.objections = self.metadata.tables[f"{prefix}objections"]
+        self.briefs = self.metadata.tables[f"{prefix}briefs"]
+        self.ai_usage = self.metadata.tables[f"{prefix}ai_usage"]
 
     @staticmethod
     def _enable_foreign_keys(connection, _record):
         connection.execute("PRAGMA foreign_keys = ON")
+
+    def list_all_workspace_ids(self) -> list[UUID]:
+        with self.engine.connect() as connection:
+            return list(connection.scalars(select(self.workspaces.c.id).order_by(self.workspaces.c.created_at)))
 
     def active_account(self, user_id: UUID) -> Account | None:
         with self.engine.connect() as connection:
@@ -112,6 +123,10 @@ class WorkspaceDatabase:
         self.deals = database.deals
         self.interactions = database.interactions
         self.memory_banks = database.memory_banks
+        self.concerns = database.concerns
+        self.objections = database.objections
+        self.briefs = database.briefs
+        self.ai_usage = database.ai_usage
 
     def _deal_query(self):
         return (
@@ -208,6 +223,32 @@ class WorkspaceDatabase:
                 .returning(self.interactions)
             ).mappings().one()
             return Interaction.model_validate(row)
+
+    def list_concerns(
+        self, deal_id: UUID | None = None, *, status: SignalStatus | None = None
+    ) -> list[ConcernRecord]:
+        query = select(self.concerns).where(self.concerns.c.workspace_id == self.workspace_id)
+        if deal_id is not None:
+            query = query.where(self.concerns.c.deal_id == deal_id)
+        if status is not None:
+            query = query.where(self.concerns.c.status == status)
+        query = query.order_by(self.concerns.c.created_at, self.concerns.c.id)
+        with self.engine.connect() as connection:
+            rows = connection.execute(query)
+            return [ConcernRecord.model_validate(row) for row in rows.mappings()]
+
+    def list_objections(
+        self, deal_id: UUID | None = None, *, status: SignalStatus | None = None
+    ) -> list[ObjectionRecord]:
+        query = select(self.objections).where(self.objections.c.workspace_id == self.workspace_id)
+        if deal_id is not None:
+            query = query.where(self.objections.c.deal_id == deal_id)
+        if status is not None:
+            query = query.where(self.objections.c.status == status)
+        query = query.order_by(self.objections.c.created_at, self.objections.c.id)
+        with self.engine.connect() as connection:
+            rows = connection.execute(query)
+            return [ObjectionRecord.model_validate(row) for row in rows.mappings()]
 
     def get_memory_bank(self, deal_id: UUID) -> str | None:
         with self.engine.connect() as connection:

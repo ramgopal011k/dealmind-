@@ -5,6 +5,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..schemas.interaction import Interaction, InteractionCreate
 from ..services.memory_service import MemoryService, get_memory
+from ..services.signal_service import persist_interaction_signals
 from .deals import DatabaseDependency, RequestedDeal
 
 
@@ -26,4 +27,5 @@ async def create_note(
     memory: Annotated[MemoryService, Depends(get_memory)],
 ) -> Interaction:
     record = await run_in_threadpool(database.create_interaction, deal.id, note, memory.initial_status)
+    await run_in_threadpool(persist_interaction_signals, database, record)
     return await memory.sync(database, record)

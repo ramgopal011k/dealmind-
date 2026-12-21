@@ -1,4 +1,5 @@
 from alembic import context
+from sqlalchemy import event
 from sqlalchemy.schema import CreateSchema
 
 from app.config import Settings
@@ -10,6 +11,10 @@ if context.is_offline_mode():
 
 database = Database(context.config.attributes.get("settings") or Settings())
 try:
+    if not database.schema:
+        # Follow SQLite's documented migration sequence so rebuilding parent tables
+        # with foreign keys does not trip deferred DROP TABLE counters; verify below.
+        event.remove(database.engine, "connect", Database._enable_foreign_keys)
     with database.engine.begin() as connection:
         if database.schema:
             connection.execute(CreateSchema(database.schema, if_not_exists=True))
@@ -28,5 +33,9 @@ try:
         )
         with context.begin_transaction():
             context.run_migrations()
+        if not database.schema:
+            violations = connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall()
+            if violations:
+                raise RuntimeError(f"Foreign key integrity check failed after migration: {violations}")
 finally:
     database.engine.dispose()
