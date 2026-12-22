@@ -14,9 +14,11 @@ from backend.app.config import Settings
 from backend.app.database import Database
 from backend.app.schema_v2 import workspace_schema
 from scripts.rehearse_migration import (
+    RehearsalError,
     _expected_head,
     check_postgres_rls_and_grants,
     main,
+    rehearse_postgres,
     validate_postgres_copy_url,
     verify_database,
 )
@@ -481,6 +483,313 @@ def test_check_postgres_rls_and_grants_passes_and_catches_gaps():
     assert "briefs: RLS is disabled" in bad_check["detail"]
     assert "concerns: no RLS policy found" in bad_check["detail"]
     assert "ai_usage: direct grants remain (authenticated:SELECT)" in bad_check["detail"]
+
+
+def test_sqlite_refuses_relative_and_symlink_alias_to_source(tmp_path, capsys):
+    source = tmp_path / "source.sqlite3"
+    _seed_v2_sqlite(source, role="member")
+
+    subdir = tmp_path / "nested"
+    subdir.mkdir()
+    relative_same = subdir / ".." / "source.sqlite3"
+    exit_code = main([
+        "--sqlite-path", str(source),
+        "--copy-path", str(relative_same),
+        "--backup-confirmed",
+        "--format", "json",
+    ])
+    assert exit_code != 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is False
+
+    symlink = tmp_path / "source-link.sqlite3"
+    try:
+        symlink.symlink_to(source)
+    except OSError:
+        pytest.skip("Symlinks not permitted in this environment")
+
+    exit_code = main([
+        "--sqlite-path", str(source),
+        "--copy-path", str(symlink),
+        "--backup-confirmed",
+        "--format", "json",
+    ])
+    assert exit_code != 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is False
+
+
+@pytest.mark.parametrize(
+    ("source_url", "copy_url", "source_schema", "copy_schema"),
+    [
+        # Supabase direct host vs session/transaction pooler host for same project ref
+        (
+            "postgresql://postgres:secret@db.abcdefghijklmnop.supabase.co:5432/postgres",
+            "postgresql://postgres.abcdefghijklmnop:other@aws-0-us-east-1.pooler.supabase.com:6543/postgres",
+            "dealmind",
+            "dealmind",
+        ),
+        # Supabase pooler vs direct (reversed), different schema/db/driver still same project ref
+        (
+            "postgres+psycopg://app.myprojref123:secret@aws-1-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=require",
+            "postgresql://postgres:other@db.MYPROJREF123.supabase.co:5432/staging",
+            "dealmind",
+            "dealmind_rehearsal",
+        ),
+        # Two different pooler regions/ports for same project ref
+        (
+            "postgresql://postgres.sameproj:secret@aws-0-us-east-1.pooler.supabase.com:5432/postgres",
+            "postgresql://readonly.sameproj:other@aws-0-us-west-2.pooler.supabase.com:6543/postgres",
+            "dealmind",
+            "dealmind",
+        ),
+        # Loopback aliases
+        (
+            "postgresql://user:secret@localhost:5432/dealmind",
+            "postgresql://user:other@127.0.0.1:5432/dealmind",
+            "dealmind",
+            "dealmind",
+        ),
+        (
+            "postgresql://user:secret@127.0.0.1:5432/dealmind",
+            "postgresql+psycopg://other:pw@[::1]:5432/dealmind?sslmode=disable",
+            "dealmind",
+            "dealmind",
+        ),
+        # Driver & query param differences on same host/db/schema
+        (
+            "postgres://user:secret@db.example.invalid:5432/prod?sslmode=require",
+            "postgresql+psycopg://other:pw@db.example.invalid:5432/prod?connect_timeout=5",
+            "dealmind",
+            "dealmind",
+        ),
+    ],
+)
+def test_validate_postgres_copy_url_refuses_aliases_and_same_supabase_project(
+    source_url, copy_url, source_schema, copy_schema,
+):
+    with pytest.raises(RehearsalError):
+        validate_postgres_copy_url(source_url, copy_url, source_schema, copy_schema)
+
+
+def test_validate_postgres_copy_url_accepts_different_supabase_projects():
+    src, copy = validate_postgres_copy_url(
+        "postgresql://postgres:secret@db.projalpha.supabase.co:5432/postgres",
+        "postgresql://postgres.projbeta:other@aws-0-us-east-1.pooler.supabase.com:6543/postgres",
+        "dealmind",
+        "dealmind",
+    )
+    assert "secret" not in src
+    assert "other" not in copy
+
+
+@pytest.mark.parametrize(
+    ("source_url", "copy_url", "source_schema", "copy_schema"),
+    [
+        # Missing host
+        (
+            "postgresql:///prod",
+            "postgresql://user:pw@other.example.invalid/prod_copy",
+            "dealmind",
+            "dealmind",
+        ),
+        # Missing database
+        (
+            "postgresql://user:pw@db.example.invalid:5432/",
+            "postgresql://user:pw@other.example.invalid:5432/prod_copy",
+            "dealmind",
+            "dealmind",
+        ),
+        # Unparseable Supabase pooler username (no project ref)
+        (
+            "postgresql://postgres:secret@aws-0-us-east-1.pooler.supabase.com:6543/postgres",
+            "postgresql://postgres:other@db.otherproj.supabase.co:5432/postgres",
+            "dealmind",
+            "dealmind",
+        ),
+        # Query param host override
+        (
+            "postgresql://user:pw@db.example.invalid:5432/prod",
+            "postgresql://user:pw@other.example.invalid:5432/prod_copy?host=db.example.invalid",
+            "dealmind",
+            "dealmind",
+        ),
+        # Query param hostaddr override
+        (
+            "postgresql://user:pw@db.example.invalid:5432/prod?hostaddr=10.0.0.1",
+            "postgresql://user:pw@other.example.invalid:5432/prod_copy",
+            "dealmind",
+            "dealmind",
+        ),
+        # Query param dbname override
+        (
+            "postgresql://user:pw@db.example.invalid:5432/prod",
+            "postgresql://user:pw@other.example.invalid:5432/prod_copy?dbname=prod",
+            "dealmind",
+            "dealmind",
+        ),
+        # Ambiguous comma-separated schema
+        (
+            "postgresql://user:pw@db.example.invalid:5432/prod",
+            "postgresql://user:pw@other.example.invalid:5432/prod_copy",
+            "dealmind,public",
+            "dealmind",
+        ),
+    ],
+)
+def test_validate_postgres_copy_url_refuses_ambiguous_targets(
+    source_url, copy_url, source_schema, copy_schema,
+):
+    with pytest.raises(RehearsalError):
+        validate_postgres_copy_url(source_url, copy_url, source_schema, copy_schema)
+
+
+def test_sqlite_rehearsal_runs_backfill_signals_idempotently(tmp_path, capsys):
+    source = tmp_path / "source.sqlite3"
+    copy = tmp_path / "copy.sqlite3"
+    _seed_v2_sqlite(source, role="member")
+
+    exit_code = main([
+        "--sqlite-path", str(source),
+        "--copy-path", str(copy),
+        "--backup-confirmed",
+        "--format", "json",
+    ])
+    assert exit_code == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["ok"] is True
+
+    checks = {c["name"]: c["status"] for c in report["checks"]}
+    assert checks["backfill_signals"] == "passed"
+
+    backfill = report["backfill"]
+    assert backfill["run1"]["processed_interactions"] == 1
+    assert backfill["run1"]["concerns_created"] == 1
+    assert backfill["run2"]["concerns_created"] == 0
+    assert backfill["run2"]["objections_created"] == 0
+    assert backfill["run2"]["signals_resolved"] == 0
+    assert backfill["counts_after_run1"] == backfill["counts_after_run2"]
+    assert backfill["counts_after_run1"]["concerns"] == 1
+    assert report["row_counts"]["new_tables"]["concerns"] == 1
+
+    # Source must remain untouched
+    _, _, src_tables, _ = _sqlite_state(source)
+    assert "concerns" not in src_tables
+
+
+def test_sqlite_rehearsal_fails_when_backfill_errors(tmp_path, monkeypatch, capsys):
+    import scripts.rehearse_migration as rehearsal_mod
+
+    source = tmp_path / "source.sqlite3"
+    _seed_v2_sqlite(source, role="member")
+
+    def boom(_database):
+        raise RuntimeError("backfill exploded")
+
+    monkeypatch.setattr(rehearsal_mod, "run_backfill", boom)
+
+    exit_code = main([
+        "--sqlite-path", str(source),
+        "--backup-confirmed",
+        "--format", "json",
+    ])
+    assert exit_code != 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is False
+    assert "backfill" in payload["error"].lower()
+
+
+def test_sqlite_rehearsal_fails_when_backfill_not_idempotent(tmp_path, monkeypatch, capsys):
+    import scripts.rehearse_migration as rehearsal_mod
+    from backend.app.services.signal_service import BackfillSummary
+
+    source = tmp_path / "source.sqlite3"
+    _seed_v2_sqlite(source, role="member")
+
+    calls = {"n": 0}
+
+    def flaky_backfill(_database):
+        calls["n"] += 1
+        return BackfillSummary(
+            processed_interactions=1,
+            concerns_created=1,
+            objections_created=0,
+            signals_resolved=0,
+            skipped_existing=0,
+        )
+
+    monkeypatch.setattr(rehearsal_mod, "run_backfill", flaky_backfill)
+
+    exit_code = main([
+        "--sqlite-path", str(source),
+        "--backup-confirmed",
+        "--format", "json",
+    ])
+    assert exit_code != 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["ok"] is False
+    checks = {c["name"]: c["status"] for c in report["checks"]}
+    assert checks["backfill_signals"] == "failed"
+    assert calls["n"] == 2
+
+
+def test_postgres_rehearsal_runs_backfill_and_records_report(monkeypatch):
+    import scripts.rehearse_migration as rehearsal_mod
+    from backend.app.services.signal_service import BackfillSummary
+
+    calls = {"n": 0}
+
+    class _FakeDb:
+        def __init__(self, _settings):
+            self.engine = type("E", (), {"dispose": lambda self: None})()
+
+    def fake_run_backfill(_database):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return BackfillSummary(
+                processed_interactions=2,
+                concerns_created=1,
+                objections_created=1,
+                signals_resolved=0,
+                skipped_existing=0,
+            )
+        return BackfillSummary(
+            processed_interactions=2,
+            concerns_created=0,
+            objections_created=0,
+            signals_resolved=0,
+            skipped_existing=2,
+        )
+
+    monkeypatch.setattr(rehearsal_mod, "Database", _FakeDb)
+    monkeypatch.setattr(rehearsal_mod, "_snapshot_row_counts", lambda _e, _s, tables: {
+        t: 1 for t in tables
+    })
+    monkeypatch.setattr(rehearsal_mod.command, "upgrade", lambda _cfg, _rev: None)
+    monkeypatch.setattr(rehearsal_mod, "run_backfill", fake_run_backfill)
+    monkeypatch.setattr(
+        rehearsal_mod,
+        "verify_database",
+        lambda _e, _s, before, head: (
+            [{"name": "alembic_head", "status": "passed", "detail": "ok"}],
+            dict(before),
+            {"concerns": 1, "objections": 1, "briefs": 0, "ai_usage": 0, "deal_events": 0},
+            head,
+        ),
+    )
+
+    report = rehearse_postgres(
+        "postgresql://user:secret@db.alpha.supabase.co:5432/postgres",
+        "postgresql://user:other@db.beta.supabase.co:5432/postgres",
+        backup_gate={"status": "passed", "mode": "confirmed"},
+        pre_cloned=True,
+    )
+    assert report["ok"] is True
+    assert calls["n"] == 2
+    assert report["backfill"]["run1"]["concerns_created"] == 1
+    assert report["backfill"]["run2"]["concerns_created"] == 0
+    checks = {c["name"]: c["status"] for c in report["checks"]}
+    assert checks["backfill_signals"] == "passed"
 
 
 

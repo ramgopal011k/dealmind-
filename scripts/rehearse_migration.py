@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -25,14 +28,23 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import make_url
 
+from backend.app.backfill_signals import run_backfill
 from backend.app.config import Settings
 from backend.app.database import Database
 
 
 TRACKED_TABLES = ("workspaces", "profiles", "deals", "interactions", "memory_banks")
 NEW_TABLES = ("concerns", "objections", "briefs", "ai_usage", "deal_events")
+SIGNAL_TABLES = ("concerns", "objections")
 VALID_ROLES = ("owner", "manager", "rep")
 DEFAULT_MAX_BACKUP_AGE_HOURS = 24.0
+AMBIGUOUS_QUERY_KEYS = frozenset(
+    {"host", "hostaddr", "port", "dbname", "database", "service", "options"}
+)
+_SUPABASE_DIRECT_HOST_RE = re.compile(r"^db\.([a-z0-9-]+)\.supabase\.co$")
+_SUPABASE_POOLER_HOST_RE = re.compile(r"(?:^|\.)pooler\.supabase\.com$")
+_SCHEMA_IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
+_LOOPBACK_HOST = "__loopback__"
 
 
 class RehearsalError(Exception):
@@ -187,7 +199,9 @@ def clone_sqlite(source_path: Path, dest_path: Path) -> None:
     dest_resolved = dest_path.resolve()
     if not source_resolved.exists() or not source_resolved.is_file():
         raise RehearsalError(f"Source SQLite database does not exist: {source_path}")
-    if source_resolved == dest_resolved:
+    if source_resolved == dest_resolved or (
+        dest_resolved.exists() and source_resolved.samefile(dest_resolved)
+    ):
         raise RehearsalError("Copy SQLite path must be distinct from the source database path.")
     dest_resolved.parent.mkdir(parents=True, exist_ok=True)
     source_uri = f"{source_resolved.as_uri()}?mode=ro"
@@ -207,23 +221,81 @@ def _redact_url(raw_url: str) -> str:
         return "<invalid-url>"
 
 
-def postgres_target_identity(raw_url: str, schema: str) -> tuple[str, int, str, str]:
-    """Return normalized (host, port, database, schema) for a PostgreSQL URL."""
+def _normalize_host(raw_host: str) -> str:
+    host = raw_host.strip().strip("[]").rstrip(".").lower()
+    if not host:
+        raise RehearsalError("PostgreSQL URL must include a host.")
+    if host == "localhost":
+        return _LOOPBACK_HOST
+    try:
+        if ipaddress.ip_address(host).is_loopback:
+            return _LOOPBACK_HOST
+    except ValueError:
+        pass
+    return host
+
+
+def _extract_supabase_project_ref(raw_host: str, username: str | None) -> str | None:
+    host = raw_host.strip().strip("[]").rstrip(".").lower()
+    direct_match = _SUPABASE_DIRECT_HOST_RE.fullmatch(host)
+    if direct_match:
+        return direct_match.group(1)
+    if _SUPABASE_POOLER_HOST_RE.search(host):
+        if not username or "." not in username:
+            raise RehearsalError(
+                "Ambiguous Supabase pooler URL: username must be '<role>.<project-ref>'."
+            )
+        role, ref = username.rsplit(".", 1)
+        role = role.strip()
+        ref = ref.strip().lower()
+        if not role or not ref:
+            raise RehearsalError(
+                "Ambiguous Supabase pooler URL: username must be '<role>.<project-ref>'."
+            )
+        return ref
+    return None
+
+
+def _normalize_schema(schema: str | None) -> str:
+    normalized = (schema if schema is not None else "dealmind").strip().lower()
+    if not normalized or not _SCHEMA_IDENT_RE.fullmatch(normalized):
+        raise RehearsalError(
+            "PostgreSQL schema name is missing or ambiguous; provide a single valid identifier."
+        )
+    return normalized
+
+
+def _parse_and_check_postgres_url(raw_url: str, schema: str) -> tuple[tuple[str, int, str, str], str | None]:
     try:
         url = make_url(raw_url)
     except Exception as exc:
         raise RehearsalError("Invalid PostgreSQL connection URL.") from exc
     if url.get_backend_name() not in {"postgres", "postgresql"}:
         raise RehearsalError("Connection URL must be a PostgreSQL URL.")
-    host = (url.host or "").strip("[]").lower()
-    if not host:
+    bad_params = sorted({key.lower() for key in url.query} & AMBIGUOUS_QUERY_KEYS)
+    if bad_params:
+        raise RehearsalError(
+            "Refusing ambiguous PostgreSQL URL with connection-override query parameter(s): "
+            + ", ".join(bad_params)
+            + "."
+        )
+    raw_host = (url.host or "").strip()
+    if not raw_host:
         raise RehearsalError("PostgreSQL URL must include a host.")
+    host = _normalize_host(raw_host)
+    project_ref = _extract_supabase_project_ref(raw_host, url.username)
     port = int(url.port or 5432)
     database = (url.database or "").strip("/")
     if not database:
         raise RehearsalError("PostgreSQL URL must include a database name.")
-    normalized_schema = (schema or "dealmind").strip().lower()
-    return (host, port, database, normalized_schema)
+    normalized_schema = _normalize_schema(schema)
+    return (host, port, database, normalized_schema), project_ref
+
+
+def postgres_target_identity(raw_url: str, schema: str) -> tuple[str, int, str, str]:
+    """Return normalized (host, port, database, schema) for a PostgreSQL URL."""
+    identity, _ = _parse_and_check_postgres_url(raw_url, schema)
+    return identity
 
 
 def validate_postgres_copy_url(
@@ -232,13 +304,18 @@ def validate_postgres_copy_url(
     source_schema: str,
     copy_schema: str,
 ) -> tuple[str, str]:
-    """Validate that copy_url is present, PostgreSQL, and distinct from source."""
+    """Validate that copy_url is present, PostgreSQL, unambiguous, and distinct from source."""
     if not copy_url:
         raise RehearsalError(
             "PostgreSQL rehearsal requires an explicit --copy-url distinct from --source-url."
         )
-    source_id = postgres_target_identity(source_url, source_schema)
-    copy_id = postgres_target_identity(copy_url, copy_schema)
+    source_id, source_ref = _parse_and_check_postgres_url(source_url, source_schema)
+    copy_id, copy_ref = _parse_and_check_postgres_url(copy_url, copy_schema)
+    if source_ref and copy_ref and source_ref == copy_ref:
+        raise RehearsalError(
+            "Refusing PostgreSQL rehearsal: --copy-url resolves to the same Supabase project "
+            f"ref as --source-url ({copy_ref}). Provide a distinct copy/staging project."
+        )
     if source_id == copy_id:
         raise RehearsalError(
             "Refusing PostgreSQL rehearsal: --copy-url matches --source-url "
@@ -552,6 +629,60 @@ def verify_database(
     return checks, after_counts, new_table_counts, actual_head
 
 
+def _run_and_verify_backfill(
+    database: Database,
+    schema: str | None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Run backfill_signals twice against the migrated copy and assert idempotency."""
+    try:
+        run1 = run_backfill(database)
+    except Exception as exc:
+        raise RehearsalError(f"Signal backfill failed: {exc}") from exc
+    counts_after_run1 = _snapshot_row_counts(database.engine, schema, SIGNAL_TABLES)
+
+    try:
+        run2 = run_backfill(database)
+    except Exception as exc:
+        raise RehearsalError(f"Signal backfill verification (second run) failed: {exc}") from exc
+    counts_after_run2 = _snapshot_row_counts(database.engine, schema, SIGNAL_TABLES)
+
+    run1_dict = asdict(run1)
+    run2_dict = asdict(run2)
+    backfill_report = {
+        "run1": run1_dict,
+        "run2": run2_dict,
+        "counts_after_run1": counts_after_run1,
+        "counts_after_run2": counts_after_run2,
+    }
+    idempotent = (
+        run2.concerns_created == 0
+        and run2.objections_created == 0
+        and run2.signals_resolved == 0
+        and counts_after_run1 == counts_after_run2
+    )
+    if idempotent:
+        check = {
+            "name": "backfill_signals",
+            "status": "passed",
+            "detail": (
+                f"Backfill idempotent across 2 runs "
+                f"(run1 created {run1.concerns_created} concerns / {run1.objections_created} objections; "
+                f"run2 created 0 / 0, resolved 0; counts={counts_after_run2})."
+            ),
+        }
+    else:
+        check = {
+            "name": "backfill_signals",
+            "status": "failed",
+            "detail": (
+                "Backfill was not idempotent on second run: "
+                f"run2={run2_dict}, counts_after_run1={counts_after_run1}, "
+                f"counts_after_run2={counts_after_run2}."
+            ),
+        }
+    return check, backfill_report
+
+
 def rehearse_sqlite(
     source_path: Path,
     *,
@@ -582,16 +713,30 @@ def rehearse_sqlite(
 
         command.upgrade(_alembic_config(copy_settings), "head")
 
+        backfill_report: dict[str, Any] | None = None
         after_db = Database(copy_settings)
         try:
             checks, after_counts, new_table_counts, actual_head = verify_database(
                 after_db.engine, None, before_counts, expected_head,
             )
+            new_tables_ok = any(
+                c["name"] == "new_tables_exist" and c["status"] == "passed" for c in checks
+            )
+            if new_tables_ok:
+                backfill_check, backfill_report = _run_and_verify_backfill(after_db, None)
+                checks.append(backfill_check)
+                new_table_counts = _snapshot_row_counts(after_db.engine, None, NEW_TABLES)
+            else:
+                checks.append({
+                    "name": "backfill_signals",
+                    "status": "skipped",
+                    "detail": "Skipped backfill because required new tables are missing.",
+                })
         finally:
             after_db.engine.dispose()
 
         ok = all(check["status"] != "failed" for check in checks)
-        return {
+        report: dict[str, Any] = {
             "ok": ok,
             "dialect": "sqlite",
             "source": str(source_path),
@@ -606,6 +751,9 @@ def rehearse_sqlite(
             },
             "checks": checks,
         }
+        if backfill_report is not None:
+            report["backfill"] = backfill_report
+        return report
     finally:
         if created_temp and not keep_copy:
             _remove_sqlite_file(dest_path)
@@ -650,16 +798,34 @@ def rehearse_postgres(
 
     command.upgrade(_alembic_config(copy_settings), "head")
 
+    backfill_report: dict[str, Any] | None = None
     after_db = Database(copy_settings)
     try:
         checks, after_counts, new_table_counts, actual_head = verify_database(
             after_db.engine, effective_copy_schema, before_counts, expected_head,
         )
+        new_tables_ok = any(
+            c["name"] == "new_tables_exist" and c["status"] == "passed" for c in checks
+        )
+        if not new_tables_ok and "new_tables_exist" in {c["name"] for c in checks}:
+            checks.append({
+                "name": "backfill_signals",
+                "status": "skipped",
+                "detail": "Skipped backfill because required new tables are missing.",
+            })
+        else:
+            backfill_check, backfill_report = _run_and_verify_backfill(
+                after_db, effective_copy_schema
+            )
+            checks.append(backfill_check)
+            new_table_counts = _snapshot_row_counts(
+                after_db.engine, effective_copy_schema, NEW_TABLES
+            )
     finally:
         after_db.engine.dispose()
 
     ok = all(check["status"] != "failed" for check in checks)
-    return {
+    report: dict[str, Any] = {
         "ok": ok,
         "dialect": "postgresql",
         "source": redacted_source,
@@ -675,6 +841,9 @@ def rehearse_postgres(
         },
         "checks": checks,
     }
+    if backfill_report is not None:
+        report["backfill"] = backfill_report
+    return report
 
 
 def format_text_report(report: dict[str, Any]) -> str:
