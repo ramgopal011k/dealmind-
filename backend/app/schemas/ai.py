@@ -1,10 +1,13 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
 
 INSUFFICIENT_RECORDS = "The available records do not establish the answer."
+BriefGenerationMode = Literal["ai", "deterministic"]
+BriefStatus = Literal["ready", "updating", "stale"]
 
 
 class AskRequest(BaseModel):
@@ -44,3 +47,6 @@ class Briefing(BaseModel):
     recommendations: list[str] = Field(default_factory=list)
     supporting_interaction_ids: list[UUID] = Field(default_factory=list)
     references: list[InteractionReference] = Field(default_factory=list)
+    generation_mode: BriefGenerationMode = "ai"
+    status: BriefStatus = "ready"
+    is_stale: bool = False

@@ -1,9 +1,12 @@
 from datetime import UTC, datetime
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import MetaData, Table, inspect, select, text
+from sqlalchemy.exc import IntegrityError
 
 from app.database import Database, WorkspaceDatabase
+from app.schema_v2 import workspace_schema
 from app.services.memory_service import original_history
 from conftest import migrate
 
@@ -69,3 +72,148 @@ def test_migration_leaves_unknown_legacy_values_and_schema_intact(empty_settings
             assert not inspect(connection).has_table("workspaces")
     finally:
         database.engine.dispose()
+
+
+def test_wave1_migration_normalizes_member_role_and_creates_signal_tables(empty_settings):
+    migrate(empty_settings, "0002_workspaces")
+    database = Database(empty_settings)
+    workspace_id = uuid4()
+    member_id = uuid4()
+    deal_id = uuid4()
+    interaction_id = uuid4()
+    now = datetime.now(UTC)
+    try:
+        with database.engine.begin() as connection:
+            v2 = workspace_schema(None)
+            workspaces = v2.tables["workspaces"]
+            profiles = v2.tables["profiles"]
+            deals = v2.tables["deals"]
+            interactions = v2.tables["interactions"]
+            connection.execute(workspaces.insert().values(
+                id=workspace_id, name="Acme Workspace", created_at=now,
+            ))
+            connection.execute(profiles.insert().values(
+                id=member_id, workspace_id=workspace_id, email="rep@example.invalid",
+                full_name="Rep User", role="member", active=True, created_at=now,
+            ))
+            connection.execute(deals.insert().values(
+                id=deal_id, workspace_id=workspace_id, company_name="Acme",
+                deal_value=10000, stage="Discovery", status="On Track",
+                owner_id=member_id, created_at=now, updated_at=now,
+            ))
+            connection.execute(interactions.insert().values(
+                id=interaction_id, workspace_id=workspace_id, deal_id=deal_id,
+                interaction_type="call", title="Intro", content="Security review is blocked.",
+                timestamp=now, created_at=now, memory_sync_status="not_configured",
+            ))
+    finally:
+        database.engine.dispose()
+
+    migrate(empty_settings)
+    # Re-running upgrade at head is a no-op.
+    migrate(empty_settings)
+
+    database = Database(empty_settings)
+    try:
+        with database.engine.connect() as connection:
+            inspector = inspect(connection)
+            for table_name in ("concerns", "objections", "briefs", "ai_usage", "deal_events"):
+                assert inspector.has_table(table_name), f"missing {table_name}"
+
+            workspace_cols = {col["name"] for col in inspector.get_columns("workspaces")}
+            assert "timezone" in workspace_cols
+            timezone = connection.scalar(
+                select(database.workspaces.c.timezone).where(database.workspaces.c.id == workspace_id)
+            )
+            assert timezone == "UTC"
+
+            usage_cols = {col["name"] for col in inspector.get_columns("ai_usage")}
+            assert {"ask_count", "auto_brief_count", "manual_brief_count"} <= usage_cols
+
+            event_indexes = {idx["name"] for idx in inspector.get_indexes("deal_events")}
+            assert "ix_deal_events_workspace_deal_created" in event_indexes
+
+            role = connection.scalar(
+                select(database.profiles.c.role).where(database.profiles.c.id == member_id)
+            )
+            assert role == "rep"
+
+            # Foreign key from deals.owner_id to profiles.id remains intact.
+            owner_id = connection.scalar(
+                select(database.deals.c.owner_id).where(database.deals.c.id == deal_id)
+            )
+            assert owner_id == member_id
+
+            # Useful indexes exist for Ticket 06 read paths.
+            interaction_indexes = {idx["name"] for idx in inspector.get_indexes("interactions")}
+            assert "ix_interactions_workspace_timestamp" in interaction_indexes
+            concern_indexes = {idx["name"] for idx in inspector.get_indexes("concerns")}
+            assert "ix_concerns_workspace_deal_status" in concern_indexes
+            objection_indexes = {idx["name"] for idx in inspector.get_indexes("objections")}
+            assert "ix_objections_workspace_deal_status" in objection_indexes
+
+        for bad_role in ("member", "admin"):
+            with pytest.raises(IntegrityError), database.engine.begin() as connection:
+                connection.execute(database.profiles.insert().values(
+                    id=uuid4(), workspace_id=workspace_id, email=f"{bad_role}@example.invalid",
+                    full_name="Invalid Role", role=bad_role, active=True, created_at=now,
+                ))
+
+        # Valid roles owner, manager, rep are accepted.
+        with database.engine.begin() as connection:
+            for valid_role in ("owner", "manager", "rep"):
+                connection.execute(database.profiles.insert().values(
+                    id=uuid4(), workspace_id=workspace_id, email=f"{valid_role}@example.invalid",
+                    full_name=f"Role {valid_role}", role=valid_role, active=True, created_at=now,
+                ))
+
+        # Composite foreign key rejects cross-workspace interaction citation on concerns.
+        other_workspace = uuid4()
+        other_deal = uuid4()
+        with database.engine.begin() as connection:
+            connection.execute(database.workspaces.insert().values(
+                id=other_workspace, name="Other", created_at=now,
+            ))
+            connection.execute(database.deals.insert().values(
+                id=other_deal, workspace_id=other_workspace, company_name="OtherCo",
+                deal_value=5000, stage="Discovery", status="New",
+                created_at=now, updated_at=now,
+            ))
+        with pytest.raises(IntegrityError), database.engine.begin() as connection:
+            connection.execute(database.concerns.insert().values(
+                id=uuid4(), workspace_id=other_workspace, deal_id=other_deal,
+                label="Concern", detail="Detail", category="general", severity="medium",
+                status="open", quote="Security review is blocked",
+                source_interaction_id=interaction_id, fingerprint="fp-1",
+                created_at=now, updated_at=now,
+            ))
+    finally:
+        database.engine.dispose()
+
+
+def test_wave1_migration_enables_rls_on_postgres_schema():
+    from importlib.util import module_from_spec, spec_from_file_location
+    from pathlib import Path
+
+    migration_path = (
+        Path(__file__).resolve().parent.parent
+        / "migrations" / "versions" / "0003_signals_briefs_usage.py"
+    )
+    spec = spec_from_file_location("migration_0003", migration_path)
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    statements = []
+    original_execute = module.op.execute
+    module.op.execute = lambda sql: statements.append(sql)
+    try:
+        module._enable_rls("dealmind_accounts")
+    finally:
+        module.op.execute = original_execute
+
+    joined = "\n".join(statements)
+    for table in ("concerns", "objections", "briefs", "ai_usage", "deal_events"):
+        assert f"ALTER TABLE dealmind_accounts.{table} ENABLE ROW LEVEL SECURITY" in joined
+        assert f"REVOKE ALL ON TABLE dealmind_accounts.{table} FROM PUBLIC, anon, authenticated" in joined
+        assert f"CREATE POLICY workspace_member ON dealmind_accounts.{table}" in joined
+        assert f"profile.workspace_id = {table}.workspace_id" in joined

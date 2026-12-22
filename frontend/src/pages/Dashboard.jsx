@@ -105,7 +105,7 @@ function DealRow({ deal }) {
   )
 }
 
-export default function Dashboard() {
+export default function Dashboard({ embedded = false } = {}) {
   const navigate = useNavigate()
   const { isDemo, mode, path, api: { getDashboard } } = useConnection()
   const { status, data, error, reload } = useAsync(getDashboard, [mode])
@@ -139,31 +139,32 @@ export default function Dashboard() {
   })
 
   return (
-    <div className="mx-auto max-w-[1440px] space-y-5">
-      {/* header */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="font-display text-[26px] leading-tight font-bold tracking-[-0.03em] text-ink">
-              Dashboard
-            </h1>
-            {isDemo && <span className="sample-tag">Sample data</span>}
+    <div className={embedded ? 'space-y-5' : 'mx-auto max-w-[1440px] space-y-5'}>
+      {!embedded && (
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="font-display text-[26px] leading-tight font-bold tracking-[-0.03em] text-ink">
+                Dashboard
+              </h1>
+              {isDemo && <span className="sample-tag">Sample data</span>}
+            </div>
+            <p className="mt-1 text-[13.5px] text-ink-3">
+              {today} · {openDeals.length} open deals · {formatCompact(pipelineValue)} active pipeline
+            </p>
           </div>
-          <p className="mt-1 text-[13.5px] text-ink-3">
-            {today} · {openDeals.length} open deals · {formatCompact(pipelineValue)} active pipeline
-          </p>
+          <div className="flex items-center gap-2.5">
+            <Link to={path('/deals')} className="btn btn-ghost">
+              View all deals
+              <ArrowUpRight className="size-4" />
+            </Link>
+            <button type="button" onClick={() => navigate(path('/deals?new=1'))} className="btn btn-primary">
+              <Plus className="size-4" />
+              New deal
+            </button>
+          </div>
         </div>
-        <div className="flex items-center gap-2.5">
-          <Link to={path('/deals')} className="btn btn-ghost">
-            View all deals
-            <ArrowUpRight className="size-4" />
-          </Link>
-          <button type="button" onClick={() => navigate(path('/deals?new=1'))} className="btn btn-primary">
-            <Plus className="size-4" />
-            New deal
-          </button>
-        </div>
-      </div>
+      )}
 
       {failed ? (
         <div className="card">
@@ -278,7 +279,7 @@ export default function Dashboard() {
                 <EmptyState
                   icon={Building2}
                   title="No deals yet"
-                  description="Create your first deal to capture interactions, concerns, and meeting briefings."
+                  description="Create your first deal to capture interactions, concerns, and Briefs."
                   action={
                     <button type="button" className="btn btn-primary" onClick={() => navigate(path('/deals?new=1'))}>
                       <Plus className="size-4" />
@@ -362,7 +363,7 @@ export default function Dashboard() {
                             <span className="mt-1.5 flex items-center gap-2 text-[12px] text-ink-3">
                               <span>{item.company || 'Deal'}</span>
                               <span className="text-line-2">·</span>
-                              <span className="font-mono text-[11.5px]">{item.id}</span>
+                              <span>{interactionLabel(item.type)}</span>
                             </span>
                           </span>
                         </Link>
@@ -412,9 +413,9 @@ export default function Dashboard() {
                         )}
                         {deal.reasons?.length > 0 && (
                           <div className="mt-2 flex flex-wrap gap-1.5">
-                            {deal.reasons.slice(0, 2).map((reason) => (
+                            {deal.reasons.slice(0, 2).map((reason, index) => (
                               <span
-                                key={reason}
+                                key={`${reason}-${index}`}
                                 className="rounded-md border border-bad-border bg-bad-soft px-2 py-0.5 text-[11.5px] font-medium text-bad-ink"
                               >
                                 {reason}

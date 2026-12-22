@@ -23,6 +23,14 @@ const money = (value) =>
     maximumFractionDigits: 0,
   }).format(value)
 
+export const SAMPLE_ONBOARDING_NOTE = {
+  company: 'Acme Technologies',
+  title: 'Discovery call — Priya Nair, Sandeep Rao',
+  type: 'meeting',
+  content:
+    'Priya Nair (VP Engineering) and Sandeep Rao (Security Lead) walked through the current renewal process. 60 engineers, renewals tracked in spreadsheets; three renewals were missed last quarter. Priya wants a single view of renewal risk and an owner for every account. Sandeep joined late and asked whether customer data ever leaves our environment.',
+}
+
 export const samplePortfolio = () => ({
   deals: [
     {
@@ -169,9 +177,8 @@ export const samplePortfolio = () => ({
       date: iso(50, 11),
       duration: 42,
       author: 'Rhea Kapoor',
-      title: 'Discovery call — Priya Nair, Sandeep Rao',
-      content:
-        'Priya Nair (VP Engineering) and Sandeep Rao (Security Lead) walked through the current renewal process. 60 engineers, renewals tracked in spreadsheets; three renewals were missed last quarter. Priya wants a single view of renewal risk and an owner for every account. Sandeep joined late and asked whether customer data ever leaves our environment.',
+      title: SAMPLE_ONBOARDING_NOTE.title,
+      content: SAMPLE_ONBOARDING_NOTE.content,
       memoryStatus: 'synced',
       tags: ['discovery', 'security'],
     },
@@ -559,12 +566,13 @@ function load() {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (raw) {
       cache = JSON.parse(raw)
+      cache.briefs ??= {}
       return cache
     }
   } catch {
     /* ignore corrupt storage */
   }
-  cache = samplePortfolio()
+  cache = { ...samplePortfolio(), briefs: {} }
   save(cache)
   return cache
 }
@@ -579,7 +587,7 @@ function save(next) {
 }
 
 export function resetDemoData() {
-  cache = samplePortfolio()
+  cache = { ...samplePortfolio(), briefs: {} }
   save(cache)
 }
 
@@ -694,6 +702,88 @@ export const demo = {
     return dealWithMeta(deal, db)
   },
 
+  async updateDeal(id, body) {
+    await delay(260)
+    const db = load()
+    const deal = db.deals.find((d) => d.id === id)
+    if (!deal) {
+      const err = new Error('Deal not found')
+      err.status = 404
+      throw err
+    }
+    if (body.company_name !== undefined || body.company !== undefined) {
+      deal.company = String(body.company_name ?? body.company).trim()
+    }
+    if (body.deal_value !== undefined || body.value !== undefined) {
+      deal.value = Number(body.deal_value ?? body.value) || 0
+    }
+    if (body.stage !== undefined) deal.stage = body.stage
+    if (body.status !== undefined) deal.status = body.status
+    if (body.industry !== undefined) deal.industry = body.industry ?? ''
+    if (body.location !== undefined) deal.location = body.location ?? ''
+    if (body.employees !== undefined) deal.employees = body.employees ?? ''
+    if (body.website !== undefined) deal.website = body.website ?? ''
+    if (body.summary !== undefined) deal.summary = body.summary ?? ''
+    if (body.health_score !== undefined || body.healthScore !== undefined) {
+      const nextHealth = body.health_score !== undefined ? body.health_score : body.healthScore
+      deal.healthScore = nextHealth === null || nextHealth === '' ? null : Number(nextHealth)
+    }
+    deal.updatedAt = new Date().toISOString()
+    save(db)
+    return {
+      ...dealWithMeta(deal, db),
+      recordedStatus: deal.status,
+      interactions: db.interactions.filter((i) => i.dealId === id).sort(byDateDesc),
+      concerns: db.concerns.filter((c) => c.dealId === id),
+      objections: db.objections.filter((o) => o.dealId === id),
+    }
+  },
+
+  async updateConcern(dealId, concernId, body) {
+    await delay(180)
+    const db = load()
+    const concern = db.concerns.find((c) => c.dealId === dealId && c.id === concernId)
+    if (!concern) {
+      const err = new Error('Concern not found')
+      err.status = 404
+      throw err
+    }
+    if (body.status !== undefined) concern.status = body.status
+    if (body.label !== undefined) concern.label = body.label
+    if (body.detail !== undefined) concern.detail = body.detail
+    if (body.owner_id !== undefined || body.owner !== undefined) concern.owner = body.owner ?? concern.owner ?? ''
+    if (body.due_date !== undefined || body.dueDate !== undefined) {
+      concern.dueDate = body.due_date !== undefined ? body.due_date : body.dueDate
+    }
+    concern.updatedAt = new Date().toISOString()
+    save(db)
+    return { ...concern }
+  },
+
+  async updateObjection(dealId, objectionId, body) {
+    await delay(180)
+    const db = load()
+    const objection = db.objections.find((o) => o.dealId === dealId && o.id === objectionId)
+    if (!objection) {
+      const err = new Error('Objection not found')
+      err.status = 404
+      throw err
+    }
+    if (body.status !== undefined) objection.status = body.status
+    if (body.label !== undefined) objection.label = body.label
+    if (body.detail !== undefined) objection.detail = body.detail
+    if (body.owner_id !== undefined || body.owner !== undefined) {
+      objection.owner = body.owner ?? objection.owner ?? ''
+    }
+    if (body.due_date !== undefined || body.dueDate !== undefined) {
+      objection.dueDate = body.due_date !== undefined ? body.due_date : body.dueDate
+    }
+    objection.updatedAt = new Date().toISOString()
+    if (body.status === 'resolved') objection.resolvedAt = objection.updatedAt
+    save(db)
+    return { ...objection }
+  },
+
   async addInteraction(dealId, body) {
     await delay(400)
     const db = load()
@@ -715,12 +805,19 @@ export const demo = {
       tags: body.tags || [],
     }
     db.interactions.unshift(item)
+    if (db.briefs?.[dealId]) {
+      db.briefs[dealId] = {
+        ...db.briefs[dealId],
+        status: 'stale',
+        isStale: true,
+      }
+    }
     save(db)
     return item
   },
 
-  async briefing(dealId) {
-    await delay(900)
+  async getBrief(dealId) {
+    await delay(120)
     const db = load()
     const deal = db.deals.find((d) => d.id === dealId)
     if (!deal) {
@@ -728,7 +825,54 @@ export const demo = {
       err.status = 404
       throw err
     }
-    return buildBriefing(deal, db)
+    const interactions = db.interactions.filter((i) => i.dealId === dealId).sort(byDateDesc)
+    const sourceLatestId = interactions[0]?.id ?? null
+    const sourceCount = interactions.length
+    const existing = db.briefs?.[dealId]
+    if (
+      existing &&
+      existing.sourceLatestId === sourceLatestId &&
+      existing.sourceCount === sourceCount &&
+      existing.status !== 'stale'
+    ) {
+      return existing
+    }
+    const brief = {
+      ...buildBriefing(deal, db),
+      generationMode: 'deterministic',
+      status: 'ready',
+      isStale: false,
+      sourceLatestId,
+      sourceCount,
+    }
+    db.briefs ??= {}
+    db.briefs[dealId] = brief
+    save(db)
+    return brief
+  },
+
+  async briefing(dealId) {
+    await delay(420)
+    const db = load()
+    const deal = db.deals.find((d) => d.id === dealId)
+    if (!deal) {
+      const err = new Error('Deal not found')
+      err.status = 404
+      throw err
+    }
+    const interactions = db.interactions.filter((i) => i.dealId === dealId).sort(byDateDesc)
+    const brief = {
+      ...buildBriefing(deal, db),
+      generationMode: 'deterministic',
+      status: 'ready',
+      isStale: false,
+      sourceLatestId: interactions[0]?.id ?? null,
+      sourceCount: interactions.length,
+    }
+    db.briefs ??= {}
+    db.briefs[dealId] = brief
+    save(db)
+    return brief
   },
 
   async ask(dealId, question) {

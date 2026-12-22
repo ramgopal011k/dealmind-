@@ -4,13 +4,15 @@ import {
   BrainCircuit,
   CircleAlert,
   Database,
+  FileText,
+  MessageSquare,
   ShieldAlert,
-  Sparkles,
 } from 'lucide-react'
 import { useAsync } from '../lib/useAsync'
-import { useConnection } from '../lib/useConnection'
+import { useAgentDrawer, useConnection } from '../lib/useConnection'
 import { cx, formatCompact, formatDate, formatRelative, stageTone, statusTone } from '../lib/format'
 import { Badge, EmptyState, ErrorState, SectionCard, Skeleton } from '../components/primitives'
+import { Quote } from '../components/Quote'
 import { ConcernsCategoryChart, MemorySyncDonut, RiskExposureChart } from '../components/Charts'
 
 const CATEGORY_LABEL = {
@@ -68,8 +70,9 @@ function StatCard({ label, value, hint, tone = 'neutral', icon: Icon, loading })
   )
 }
 
-export default function Intelligence() {
+export default function Intelligence({ embedded = false } = {}) {
   const { isDemo, mode, path, api: { getIntelligence } } = useConnection()
+  const agent = useAgentDrawer()
   const { status, data, error, reload } = useAsync(getIntelligence, [mode])
   const loading = status === 'loading' && !data
 
@@ -77,6 +80,7 @@ export default function Intelligence() {
   const concerns = data?.concerns ?? []
   const objections = data?.objections ?? []
   const interactions = data?.interactions ?? []
+  const interactionMap = new Map(interactions.map((item) => [item.id, item]))
 
   const openObjections = objections.filter((o) => o.status === 'open')
   const openConcerns = concerns.filter((c) => c.status === 'open')
@@ -115,24 +119,37 @@ export default function Intelligence() {
     .sort((a, b) => b.count - a.count)
 
   return (
-    <div className="mx-auto max-w-[1440px] space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="font-display text-[26px] leading-tight font-bold tracking-[-0.03em] text-ink">
-              AI Intelligence
-            </h1>
-            {isDemo && <span className="sample-tag">Sample data</span>}
+    <div className={embedded ? 'space-y-5' : 'mx-auto max-w-[1440px] space-y-5'}>
+      {!embedded ? (
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="font-display text-[26px] leading-tight font-bold tracking-[-0.03em] text-ink">
+                AI Intelligence
+              </h1>
+              {isDemo && <span className="sample-tag">Sample data</span>}
+            </div>
+            <p className="mt-1 text-[13.5px] text-ink-3">
+              Portfolio-wide Concerns, Objections, risk exposure, and Memory Sync health.
+            </p>
           </div>
-          <p className="mt-1 text-[13.5px] text-ink-3">
-            Portfolio-wide Concerns, Objections, risk exposure, and Memory Sync health.
-          </p>
+          <Link to={path('/deals')} className="btn btn-ghost">
+            Open pipeline
+            <ArrowUpRight className="size-4" />
+          </Link>
         </div>
-        <Link to={path('/deals')} className="btn btn-ghost">
-          Open pipeline
-          <ArrowUpRight className="size-4" />
-        </Link>
-      </div>
+      ) : (
+        <div className="flex items-center justify-between gap-3 border-t border-line pt-5">
+          <div>
+            <h2 className="font-display text-[19px] font-bold tracking-[-0.02em] text-ink">
+              Concerns, Objections &amp; Memory Sync
+            </h2>
+            <p className="mt-0.5 text-[13px] text-ink-3">
+              Risk exposure, recurring themes, and open blockers across your workspace.
+            </p>
+          </div>
+        </div>
+      )}
 
       {status === 'error' ? (
         <div className="card">
@@ -144,15 +161,17 @@ export default function Intelligence() {
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard
-              label="Value at risk"
-              value={formatCompact(atRiskValue)}
-              hint={`${atRisk.length} deal${atRisk.length === 1 ? '' : 's'} marked At Risk`}
-              tone="bad"
-              icon={CircleAlert}
-              loading={loading}
-            />
+          <div className={cx('grid grid-cols-1 gap-4', embedded ? 'sm:grid-cols-3' : 'sm:grid-cols-2 xl:grid-cols-4')}>
+            {!embedded && (
+              <StatCard
+                label="Value at risk"
+                value={formatCompact(atRiskValue)}
+                hint={`${atRisk.length} deal${atRisk.length === 1 ? '' : 's'} marked At Risk`}
+                tone="bad"
+                icon={CircleAlert}
+                loading={loading}
+              />
+            )}
             <StatCard
               label="Open objections"
               value={openObjections.length}
@@ -214,7 +233,7 @@ export default function Intelligence() {
                 <Skeleton className="h-[220px] w-full" />
               ) : concernChartData.length === 0 ? (
                 <EmptyState
-                  icon={Sparkles}
+                  icon={ShieldAlert}
                   title="No concern clusters"
                   description="Concerns appear once interactions mention risks, compliance, or timing."
                 />
@@ -306,8 +325,18 @@ export default function Intelligence() {
                           </p>
                         )}
 
-                        {(dealObjections.length > 0 || dealConcerns.length > 0) && (
-                          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                        {dealObjections[0]?.quote && (
+                          <div className="mt-2.5">
+                            <Quote
+                              quote={dealObjections[0].quote}
+                              interactionId={dealObjections[0].sourceInteractionIds?.[0]}
+                              interaction={interactionMap.get(dealObjections[0].sourceInteractionIds?.[0])}
+                            />
+                          </div>
+                        )}
+
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line/60 pt-2.5">
+                          <div className="flex flex-wrap items-center gap-2">
                             {dealObjections.slice(0, 2).map((o) => (
                               <span
                                 key={o.id}
@@ -327,7 +356,33 @@ export default function Intelligence() {
                                 </span>
                               ))}
                           </div>
-                        )}
+                          <div className="ml-auto flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.preventDefault()
+                                e.stopPropagation()
+                                agent?.openAgent({ dealId: deal.id, tab: 'briefing' })
+                              }}
+                              className="btn btn-ghost h-8 px-2.5 text-[12.5px]"
+                            >
+                              <FileText className="size-3.5" aria-hidden="true" />
+                              Brief
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.preventDefault()
+                                e.stopPropagation()
+                                agent?.openAgent({ dealId: deal.id, tab: 'ask' })
+                              }}
+                              className="btn btn-accent h-8 px-2.5 text-[12.5px]"
+                            >
+                              <MessageSquare className="size-3.5" aria-hidden="true" />
+                              Ask
+                            </button>
+                          </div>
+                        </div>
                       </Link>
                     </li>
                   )

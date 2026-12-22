@@ -2,7 +2,7 @@ import logging
 from contextlib import asynccontextmanager
 from math import ceil
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
@@ -11,9 +11,10 @@ from .auth import AccountDependency, TokenVerifier
 from .config import Settings
 from .database import Database
 from .routes import ai, dashboard, deals, interactions
-from .schemas.account import Account
+from .schemas.account import Account, WorkspaceTimezoneUpdate
 from .services.llm_service import AIRateLimited, AIUnavailable, InvalidAIResponse, LLMService
 from .services.memory_service import MemoryService
+from .services.quota_service import AIQuotaExceeded, QuotaLimits
 
 
 logger = logging.getLogger(__name__)
@@ -28,6 +29,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             app.state.database = database
             app.state.allow_self_signup = settings.allow_self_signup
+            app.state.quota_limits = QuotaLimits.from_settings(settings)
             app.state.token_verifier = (
                 TokenVerifier(str(settings.supabase_url)) if settings.supabase_url else None
             )
@@ -70,6 +72,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def me(account: AccountDependency) -> Account:
         return account
 
+    @api.patch("/api/workspace/timezone", tags=["account"])
+    def update_workspace_timezone(
+        payload: WorkspaceTimezoneUpdate,
+        account: AccountDependency,
+        request: Request,
+    ) -> Account:
+        if account.role not in {"owner", "manager"}:
+            raise HTTPException(
+                status_code=403,
+                detail="Only workspace owners and managers can update workspace timezone",
+            )
+        request.app.state.database.update_workspace_timezone(
+            account.workspace_id, payload.timezone
+        )
+        return account.model_copy(update={"workspace_timezone": payload.timezone})
+
     @api.get("/api/health", tags=["health"])
     def health() -> dict[str, str]:
         return {"status": "ok", "service": "DealMind API"}
@@ -89,6 +107,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if error.retry_after is not None:
             headers["Retry-After"] = str(ceil(error.retry_after))
         return JSONResponse(status_code=429, content={"detail": str(error)}, headers=headers)
+
+    @api.exception_handler(AIQuotaExceeded)
+    async def ai_quota_exceeded(_request: Request, error: AIQuotaExceeded) -> JSONResponse:
+        return JSONResponse(
+            status_code=429,
+            content={
+                "detail": str(error),
+                "bucket": error.bucket,
+                "limit": error.limit,
+                "resets_at": error.resets_at,
+            },
+            headers={"Retry-After": str(error.retry_after)},
+        )
 
     @api.exception_handler(InvalidAIResponse)
     async def invalid_ai_response(_request: Request, error: InvalidAIResponse) -> JSONResponse:

@@ -14,10 +14,14 @@ function authClient() {
 }
 
 export class ApiError extends Error {
-  constructor(message, status) {
+  constructor(message, status, { resetsAt = null, retryAfter = null, bucket = null, limit = null } = {}) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.resetsAt = resetsAt
+    this.retryAfter = retryAfter
+    this.bucket = bucket
+    this.limit = limit
   }
 }
 
@@ -140,7 +144,34 @@ async function request(path, userId, { method = 'GET', body, timeout = 20000 } =
       cache: 'no-store',
       signal: ctrl.signal,
     })
-    if (!res.ok) throw new ApiError(messages[res.status] || 'DealMind could not complete the request.', res.status)
+    if (!res.ok) {
+      let detail = null
+      let resetsAt = null
+      let retryAfter = null
+      let bucket = null
+      let limit = null
+      if (res.status === 429) {
+        const retryHeader = res.headers?.get?.('Retry-After')
+        if (retryHeader !== null && retryHeader !== undefined && retryHeader !== '') {
+          const parsed = Number(retryHeader)
+          if (Number.isFinite(parsed) && parsed >= 0) retryAfter = Math.ceil(parsed)
+        }
+        try {
+          const payload = await res.json()
+          if (typeof payload?.detail === 'string' && payload.detail.trim()) detail = payload.detail
+          if (typeof payload?.resets_at === 'string' && payload.resets_at.trim()) resetsAt = payload.resets_at
+          if (typeof payload?.bucket === 'string' && payload.bucket.trim()) bucket = payload.bucket
+          if (Number.isFinite(Number(payload?.limit))) limit = Number(payload.limit)
+        } catch {
+          // Non-JSON 429 response; fall back to default copy.
+        }
+      }
+      throw new ApiError(
+        detail || messages[res.status] || 'DealMind could not complete the request.',
+        res.status,
+        { resetsAt, retryAfter, bucket, limit },
+      )
+    }
     return await res.json()
   } catch (error) {
     if (error instanceof ApiError) throw error
@@ -175,19 +206,27 @@ export function normalizeDeal(raw = {}) {
     currency: first(raw, 'currency') ?? 'INR',
     stage: first(raw, 'stage', 'deal_stage') ?? 'Discovery',
     status: first(raw, 'status', 'deal_status') ?? 'New',
+    recordedStatus: first(raw, 'recordedStatus', 'recorded_status') ?? null,
     owner: first(raw, 'owner', 'owner_name', 'assigned_to') ?? 'Unassigned',
+    ownerId: first(raw, 'ownerId', 'owner_id') ?? null,
     industry: first(raw, 'industry', 'sector') ?? '—',
     location: first(raw, 'location', 'region') ?? '—',
     employees: first(raw, 'employees', 'company_size') ?? '—',
     website: first(raw, 'website', 'domain') ?? '',
     summary: first(raw, 'summary', 'description', 'notes') ?? '',
-    healthScore: Number(first(raw, 'healthScore', 'health_score') ?? 0) || null,
+    healthScore: (() => {
+      const rawHealth = first(raw, 'healthScore', 'health_score')
+      if (rawHealth === undefined || rawHealth === null || rawHealth === '') return null
+      const parsed = Number(rawHealth)
+      return Number.isFinite(parsed) ? parsed : null
+    })(),
     createdAt: first(raw, 'createdAt', 'created_at') ?? null,
     lastInteractionAt:
       first(raw, 'lastInteractionAt', 'last_interaction_at', 'last_activity_at', 'updated_at') ?? null,
     interactionCount: Number(first(raw, 'interactionCount', 'interaction_count') ?? 0),
     openObjections: Number(first(raw, 'openObjections', 'open_objections') ?? 0),
     openConcerns: Number(first(raw, 'openConcerns', 'open_concerns') ?? 0),
+    riskLevel: first(raw, 'riskLevel', 'risk_level') ?? null,
   }
 }
 
@@ -202,29 +241,50 @@ export function normalizeInteraction(raw = {}) {
     author: first(raw, 'author', 'created_by', 'user') ?? '',
     duration: first(raw, 'duration', 'duration_minutes') ?? null,
     tags: first(raw, 'tags') ?? [],
-    memoryStatus: (first(raw, 'memoryStatus', 'memory_status', 'sync_status') ?? 'synced').toLowerCase(),
+    memoryStatus: (
+      first(raw, 'memory_sync_status', 'memorySyncStatus', 'memoryStatus', 'memory_status', 'sync_status') ??
+      'not_configured'
+    ).toLowerCase(),
     company: first(raw, 'company', 'company_name') ?? null,
   }
+}
+
+const signalSourceIds = (raw = {}) => {
+  const list = first(raw, 'sourceInteractionIds', 'source_interaction_ids', 'evidence')
+  if (Array.isArray(list) && list.length) return list.map(String)
+  const single = first(raw, 'sourceInteractionId', 'source_interaction_id')
+  return single ? [String(single)] : []
 }
 
 const normalizeConcern = (raw = {}) => ({
   id: String(first(raw, 'id', '_id') ?? ''),
   label: first(raw, 'label', 'title', 'concern', 'text') ?? '',
   detail: first(raw, 'detail', 'description', 'summary') ?? '',
+  quote: first(raw, 'quote', 'verbatim_quote', 'snippet') ?? '',
   category: first(raw, 'category', 'type') ?? 'general',
   severity: (first(raw, 'severity', 'level') ?? 'medium').toLowerCase(),
   status: (first(raw, 'status') ?? 'open').toLowerCase(),
+  ownerId: first(raw, 'ownerId', 'owner_id') ?? null,
+  owner: first(raw, 'owner_name', 'owner') ?? '',
+  dueDate: first(raw, 'dueDate', 'due_date') ?? null,
   raisedAt: first(raw, 'raisedAt', 'raised_at', 'created_at') ?? null,
-  sourceInteractionIds: first(raw, 'sourceInteractionIds', 'source_interaction_ids', 'evidence') ?? [],
+  updatedAt: first(raw, 'updatedAt', 'updated_at') ?? null,
+  sourceInteractionIds: signalSourceIds(raw),
 })
 
 const normalizeObjection = (raw = {}) => ({
   id: String(first(raw, 'id', '_id') ?? ''),
   label: first(raw, 'label', 'title', 'objection', 'text') ?? '',
+  detail: first(raw, 'detail', 'description', 'summary') ?? '',
+  quote: first(raw, 'quote', 'verbatim_quote', 'snippet') ?? '',
+  severity: (first(raw, 'severity', 'level') ?? 'high').toLowerCase(),
   status: (first(raw, 'status') ?? 'open').toLowerCase(),
   raisedAt: first(raw, 'raisedAt', 'raised_at', 'created_at') ?? null,
-  owner: first(raw, 'owner', 'owner_name') ?? '',
-  sourceInteractionIds: first(raw, 'sourceInteractionIds', 'source_interaction_ids', 'evidence') ?? [],
+  updatedAt: first(raw, 'updatedAt', 'updated_at') ?? null,
+  ownerId: first(raw, 'ownerId', 'owner_id') ?? null,
+  owner: first(raw, 'owner_name', 'owner') ?? '',
+  dueDate: first(raw, 'dueDate', 'due_date') ?? null,
+  sourceInteractionIds: signalSourceIds(raw),
 })
 
 export function normalizeDealDetail(raw = {}) {
@@ -240,6 +300,9 @@ export function normalizeBriefing(raw = {}) {
   const r = raw.briefing ?? raw.data ?? raw
   return {
     generatedAt: first(r, 'generatedAt', 'generated_at') ?? new Date().toISOString(),
+    generationMode: first(r, 'generationMode', 'generation_mode') ?? 'ai',
+    status: first(r, 'status') ?? 'ready',
+    isStale: Boolean(first(r, 'isStale', 'is_stale') ?? false),
     riskLevel: first(r, 'riskLevel', 'risk_level') ?? null,
     headline: first(r, 'headline', 'title', 'summary') ?? '',
     customerOverview: first(r, 'customerOverview', 'customer_overview', 'overview') ?? '',
@@ -251,6 +314,7 @@ export function normalizeBriefing(raw = {}) {
             detail: first(c, 'detail', 'description') ?? '',
             severity: first(c, 'severity') ?? 'medium',
             status: first(c, 'status') ?? 'open',
+            quote: first(c, 'quote', 'verbatim_quote', 'snippet') ?? '',
             sourceInteractionIds: first(c, 'sourceInteractionIds', 'source_interaction_ids') ?? [],
           },
     ),
@@ -263,6 +327,7 @@ export function normalizeBriefing(raw = {}) {
           ? { label: o, sourceInteractionIds: [] }
           : {
               label: first(o, 'label', 'title', 'objection') ?? '',
+              quote: first(o, 'quote', 'verbatim_quote', 'snippet') ?? '',
               sourceInteractionIds: first(o, 'sourceInteractionIds', 'source_interaction_ids') ?? [],
             },
     ),
@@ -330,9 +395,13 @@ export function workspaceApi(userId) {
       deals,
       priorityDeals:
         'priorityDeals' in data || 'priority_deals' in data
-          ? arr(data, 'priorityDeals', 'priority_deals').map((d) => ({
-              ...normalizeDeal(d),
-              reasons: Array.isArray(d?.reasons) ? d.reasons : [],
+          ? arr(data, 'priorityDeals', 'priority_deals').map((entry) => ({
+              ...normalizeDeal(entry?.deal ?? entry),
+              reasons: Array.isArray(entry?.reasons)
+                ? entry.reasons
+                    .map((r) => (typeof r === 'string' ? r : r?.label ?? ''))
+                    .filter(Boolean)
+                : [],
             }))
           : null,
       interactions: arr(data, 'interactions', 'recentInteractions', 'recent_interactions').map(
@@ -367,6 +436,30 @@ export function workspaceApi(userId) {
     return normalizeDeal(data.deal ?? data.data ?? data)
   }
 
+  async function updateDeal(id, payload) {
+    const data = await call(`/api/deals/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: payload,
+    })
+    return normalizeDealDetail(data.deal ?? data.data ?? data)
+  }
+
+  async function updateConcern(dealId, concernId, payload) {
+    const data = await call(
+      `/api/deals/${encodeURIComponent(dealId)}/concerns/${encodeURIComponent(concernId)}`,
+      { method: 'PATCH', body: payload },
+    )
+    return normalizeConcern(data.concern ?? data.data ?? data)
+  }
+
+  async function updateObjection(dealId, objectionId, payload) {
+    const data = await call(
+      `/api/deals/${encodeURIComponent(dealId)}/objections/${encodeURIComponent(objectionId)}`,
+      { method: 'PATCH', body: payload },
+    )
+    return normalizeObjection(data.objection ?? data.data ?? data)
+  }
+
   async function getInteractions(dealId) {
     const data = await call(`/api/deals/${encodeURIComponent(dealId)}/interactions`)
     return arr(data, 'interactions', 'items', 'timeline').map(normalizeInteraction)
@@ -382,6 +475,11 @@ export function workspaceApi(userId) {
       },
     })
     return normalizeInteraction(data.interaction ?? data.data ?? data)
+  }
+
+  async function getBrief(dealId) {
+    const data = await call(`/api/deals/${encodeURIComponent(dealId)}/brief`)
+    return normalizeBriefing(data)
   }
 
   async function generateBriefing(dealId) {
@@ -421,8 +519,12 @@ export function workspaceApi(userId) {
     getDeals,
     getDeal,
     createDeal,
+    updateDeal,
+    updateConcern,
+    updateObjection,
     getInteractions,
     addInteraction,
+    getBrief,
     generateBriefing,
     askDealMind,
     getIntelligence,

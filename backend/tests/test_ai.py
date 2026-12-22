@@ -146,7 +146,12 @@ def test_ai_without_key_or_history(client):
     assert client.post(f"{prefix}/ask", json={"question": "  "}).status_code == 422
 
     post_note(client, deal_id, "The buyer asked for a security review.")
-    unavailable = client.post(f"{prefix}/briefing")
+    fallback = client.post(f"{prefix}/briefing")
+    assert fallback.status_code == 200
+    assert fallback.json()["generation_mode"] == "deterministic"
+    assert fallback.json()["status"] == "ready"
+    assert fallback.json()["references"][0]["quote"] == "The buyer asked for a security review"
+    unavailable = client.post(f"{prefix}/ask", json={"question": "What happened?"})
     assert unavailable.status_code == 503
     assert unavailable.json() == {"detail": "Groq is not configured"}
 
@@ -197,6 +202,9 @@ def test_rate_limit_retry_within_request_budget(
     with provider(respond) as client:
         deal_id = post_deal(client)["id"]
         post_note(client, deal_id, "The buyer requested a follow-up.")
+        # Ignore the background auto-brief call triggered by saving the interaction.
+        calls.clear()
+        sleeps.clear()
         response = client.post(f"/api/deals/{deal_id}/ask", json={"question": "Who signed?"})
         assert response.status_code == expected_status
         assert len(calls) == expected_calls
@@ -223,6 +231,8 @@ def test_provider_invalid_json_gets_one_compact_retry(provider, recovers):
     with provider(respond) as client:
         deal_id = post_deal(client)["id"]
         post_note(client, deal_id, "The buyer requested a security review.")
+        # Ignore the background auto-brief call triggered by saving the interaction.
+        requests.clear()
         response = client.post(f"/api/deals/{deal_id}/ask", json={"question": "Who signed?"})
         assert len(requests) == 2
         assert "compact JSON object" in requests[1]["messages"][0]["content"]

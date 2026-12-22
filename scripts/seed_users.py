@@ -29,6 +29,7 @@ ROOT = HERE.parent
 CSV_PATH = HERE / "users.csv"
 LINKS_PATH = HERE / "account-links.csv"
 FIELDS = {"name", "email", "company", "role"}
+ALLOWED_ROLES = {"owner", "manager", "rep"}
 EMAIL = re.compile(r"[a-z0-9][a-z0-9._%+\-]*@[a-z0-9][a-z0-9.\-]*\.[a-z0-9]+", re.IGNORECASE)
 
 
@@ -58,7 +59,7 @@ def read_users(path: Path) -> list[Person]:
             email, role = email.lower(), role.lower()
             if not (
                 name and len(name) <= 200 and company and len(company) <= 200
-                and len(email) <= 320 and EMAIL.fullmatch(email) and role in {"owner", "member"}
+                and len(email) <= 320 and EMAIL.fullmatch(email) and role in ALLOWED_ROLES
             ):
                 raise ProvisionError(f"Check the name, email, company, and role on CSV line {reader.line_num}.")
             if email in emails:

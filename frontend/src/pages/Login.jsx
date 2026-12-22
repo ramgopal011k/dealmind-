@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowRight, LockKeyhole } from 'lucide-react'
+import { ArrowRight } from 'lucide-react'
 import { Link, Navigate, useLocation } from 'react-router-dom'
 import {
   authConfigured,
@@ -12,6 +12,7 @@ import {
   updatePassword,
 } from '../services/api'
 import { useSession } from '../lib/useConnection'
+import BrandMark from '../components/BrandMark'
 import { ThemeDropdown } from '../components/ThemeSwitcher'
 
 const focus = 'focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand'
@@ -23,27 +24,20 @@ export function AuthFrame({ title, description, children }) {
   return (
     <main className="grid min-h-dvh bg-canvas text-ink lg:grid-cols-2">
       <section className="hairline-grid relative flex flex-col justify-between overflow-hidden border-b border-line bg-surface px-6 py-7 sm:px-10 lg:border-r lg:border-b-0 lg:px-16 lg:py-12">
-        <div
-          className="pointer-events-none absolute -top-24 -left-24 size-96 rounded-full blur-3xl"
-          style={{ backgroundColor: 'var(--dm-brand-glow)' }}
-          aria-hidden="true"
-        />
         <div className="relative flex items-center justify-between gap-4">
           <Link to="/" className={`inline-flex min-h-11 w-fit items-center gap-2.5 rounded-lg font-display text-[19px] font-bold tracking-[-0.02em] text-ink ${focus}`}>
-            <span className="grid size-9 place-items-center rounded-xl border border-brand-border bg-brand-soft text-brand-2" aria-hidden="true">
-              <LockKeyhole className="size-4.5" />
-            </span>
+            <BrandMark size={34} />
             DealMind
           </Link>
           <ThemeDropdown className="lg:hidden" />
         </div>
         <div className="relative mt-10 max-w-lg pb-2 lg:mt-0 lg:pb-16">
-          <p className="eyebrow text-brand-2">Sales Intelligence</p>
-          <p className="mt-3 font-display text-3xl leading-[1.12] font-bold tracking-[-0.03em] text-ink lg:text-5xl">
-            Prepare for your next customer conversation.
+          <p className="eyebrow text-ink-3">Sales memory &amp; meeting prep</p>
+          <p className="mt-3 font-display text-3xl leading-[1.12] font-bold tracking-[-0.03em] text-ink lg:text-[44px]">
+            Know what was said before every call.
           </p>
           <p className="mt-4 max-w-md text-[15px] leading-relaxed text-ink-2 lg:text-[16px]">
-            Review your deals, recorded interactions, concerns, objections, and cited meeting briefings in your own private workspace.
+            DealMind turns your sales calls, emails, and notes into one-minute Deal Briefs, tracked Concerns and Objections, and clickable Customer Quotes linked straight to the original Interaction.
           </p>
         </div>
       </section>
@@ -160,12 +154,12 @@ export default function Login({ initialMode = 'signin' }) {
   const isReset = mode === 'reset'
   const signupBlocked = mode === 'signup' && configLoaded && !selfSignup
 
-  const title = isSignUp ? 'Create account' : isReset ? 'Reset password' : 'Sign in'
+  const title = isSignUp ? 'Create workspace' : isReset ? 'Reset password' : 'Sign in'
   const description = isSignUp
-    ? 'Create a DealMind account to get your own private workspace.'
+    ? 'Start a private DealMind workspace for your deals and recorded conversations.'
     : isReset
       ? 'Enter your email and we will send you a password reset link.'
-      : 'Use the email and password for your DealMind account.'
+      : 'Sign in with your work email to open your DealMind workspace.'
 
   return (
     <AuthFrame title={title} description={description}>

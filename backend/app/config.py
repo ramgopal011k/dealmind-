@@ -1,7 +1,7 @@
 import re
 from pathlib import Path
 
-from pydantic import HttpUrl, SecretStr, field_validator
+from pydantic import Field, HttpUrl, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     groq_model: str = "openai/gpt-oss-20b"
     hindsight_api_url: HttpUrl = HttpUrl("https://api.hindsight.ai")
     hindsight_api_key: SecretStr | None = None
+    ai_daily_ask_limit: int = Field(default=30, ge=1)
+    ai_daily_auto_brief_limit: int = Field(default=15, ge=1)
+    ai_daily_manual_brief_limit: int = Field(default=10, ge=1)
 
     @field_validator("supabase_db_schema")
     @classmethod

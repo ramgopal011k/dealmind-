@@ -35,7 +35,7 @@ import {
   useToast,
 } from '../components/primitives'
 
-const FILTER_STAGES = ['All', 'Discovery', 'Proposal', 'Negotiation', 'Closed Won']
+const FILTER_STAGES = ['All', ...STAGES]
 
 function CreateDealForm({ onClose }) {
   const { path, api: { createDeal } } = useConnection()
@@ -86,7 +86,7 @@ function CreateDealForm({ onClose }) {
   return (
     <form onSubmit={submit} noValidate>
       <div className="space-y-4">
-        <Field label="Company name" htmlFor="company" hint="The account this opportunity belongs to.">
+        <Field label="Company name" htmlFor="company" hint="The customer company this opportunity belongs to.">
           <input
             id="company"
             className="field"

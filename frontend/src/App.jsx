@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
 import Shell from './components/Shell'
+import { InteractionViewerProvider } from './components/Quote'
 import { ToastProvider } from './components/primitives'
-import { SessionContext, WorkspaceContext, useSession } from './lib/useConnection'
+import { SessionContext, WorkspaceContext, useConnection, useSession } from './lib/useConnection'
 import { ThemeProvider } from './lib/useTheme'
 import { useAsync } from './lib/useAsync'
 import { API_BASE, getAccount, signOut, subscribeSession, workspaceApi } from './services/api'
 import { demo } from './services/demo'
-import Dashboard from './pages/Dashboard'
+import Today from './pages/Today'
 import Deals from './pages/Deals'
 import DealDetail from './pages/DealDetail'
-import Intelligence from './pages/Intelligence'
+import Portfolio from './pages/Portfolio'
 import Settings from './pages/Settings'
 import NotFound from './pages/NotFound'
 import Login, { AuthFrame, ResetPassword } from './pages/Login'
@@ -18,14 +19,18 @@ import Login, { AuthFrame, ResetPassword } from './pages/Login'
 const demoWorkspace = {
   mode: 'demo',
   isDemo: true,
-  account: { workspace_name: 'Sample workspace', full_name: 'Demo user', email: '', role: 'Demo' },
+  account: { workspace_name: 'Sample workspace', full_name: 'Demo User', email: '', role: 'Demo' },
   path: (suffix) => suffix === '/' ? '/demo' : `/demo${suffix}`,
   api: {
     getDashboard: demo.dashboard,
     getDeals: demo.listDeals,
     getDeal: demo.getDeal,
     createDeal: demo.createDeal,
+    updateDeal: demo.updateDeal,
+    updateConcern: demo.updateConcern,
+    updateObjection: demo.updateObjection,
     addInteraction: demo.addInteraction,
+    getBrief: demo.getBrief,
     generateBriefing: demo.briefing,
     askDealMind: demo.ask,
     getIntelligence: demo.intelligence,
@@ -83,7 +88,7 @@ function PrivateWorkspace() {
       </AuthFrame>
     )
   }
-  if (!workspace) return <AuthFrame title="Opening workspace" description="Checking your account access." />
+  if (!workspace) return <AuthFrame title="Opening workspace" description="Checking your workspace access." />
   return (
     <WorkspaceContext.Provider key={`${userId}:${workspace.account.workspace_id}`} value={workspace}>
       <Shell />
@@ -91,13 +96,19 @@ function PrivateWorkspace() {
   )
 }
 
+function RedirectToPortfolio() {
+  const { path } = useConnection()
+  return <Navigate to={path('/portfolio')} replace />
+}
+
 function workspaceRoutes() {
   return (
     <>
-      <Route index element={<Dashboard />} />
+      <Route index element={<Today />} />
       <Route path="deals" element={<Deals />} />
       <Route path="deals/:id" element={<DealDetail />} />
-      <Route path="intelligence" element={<Intelligence />} />
+      <Route path="portfolio" element={<Portfolio />} />
+      <Route path="intelligence" element={<RedirectToPortfolio />} />
       <Route path="settings" element={<Settings />} />
       <Route path="*" element={<NotFound />} />
     </>
@@ -109,15 +120,17 @@ export default function App() {
     <ThemeProvider>
       <BrowserRouter>
         <ToastProvider>
-          <Routes>
-            <Route path="demo" element={<DemoWorkspace />}>{workspaceRoutes()}</Route>
-            <Route element={<AccountRoutes />}>
-              <Route path="login" element={<Login key="signin" initialMode="signin" />} />
-              <Route path="signup" element={<Login key="signup" initialMode="signup" />} />
-              <Route path="reset-password" element={<ResetPassword />} />
-              <Route element={<PrivateWorkspace />}>{workspaceRoutes()}</Route>
-            </Route>
-          </Routes>
+          <InteractionViewerProvider>
+            <Routes>
+              <Route path="demo" element={<DemoWorkspace />}>{workspaceRoutes()}</Route>
+              <Route element={<AccountRoutes />}>
+                <Route path="login" element={<Login key="signin" initialMode="signin" />} />
+                <Route path="signup" element={<Login key="signup" initialMode="signup" />} />
+                <Route path="reset-password" element={<ResetPassword />} />
+                <Route element={<PrivateWorkspace />}>{workspaceRoutes()}</Route>
+              </Route>
+            </Routes>
+          </InteractionViewerProvider>
         </ToastProvider>
       </BrowserRouter>
     </ThemeProvider>

@@ -147,7 +147,7 @@ export function ToastProvider({ children }) {
           <div
             key={t.id}
             role="status"
-            className="popover animate-fade-up pointer-events-auto flex items-start gap-3 px-4 py-3"
+            className="popover pointer-events-auto flex items-start gap-3 px-4 py-3"
           >
             <span
               className={cx(
@@ -195,11 +195,16 @@ export function useToast() {
 export function Modal({ open, onClose, title, description, children, footer, size = 'md' }) {
   const titleId = useId()
   const panelRef = useRef(null)
+  const onCloseRef = useRef(onClose)
+
+  useEffect(() => {
+    onCloseRef.current = onClose
+  }, [onClose])
 
   useEffect(() => {
     if (!open) return
     const onKey = (e) => {
-      if (e.key === 'Escape') onClose?.()
+      if (e.key === 'Escape') onCloseRef.current?.()
       if (e.key === 'Tab' && panelRef.current) {
         const nodes = panelRef.current.querySelectorAll(
           'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
@@ -221,7 +226,9 @@ export function Modal({ open, onClose, title, description, children, footer, siz
     const prevOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     const t = setTimeout(() => {
-      const el = panelRef.current?.querySelector('input, select, textarea, button')
+      const panel = panelRef.current
+      if (!panel || panel.contains(document.activeElement)) return
+      const el = panel.querySelector('input, select, textarea') ?? panel.querySelector('button')
       el?.focus()
     }, 40)
     return () => {
@@ -229,7 +236,7 @@ export function Modal({ open, onClose, title, description, children, footer, siz
       document.body.style.overflow = prevOverflow
       clearTimeout(t)
     }
-  }, [open, onClose])
+  }, [open])
 
   if (!open) return null
 
@@ -238,7 +245,7 @@ export function Modal({ open, onClose, title, description, children, footer, siz
   return (
     <div className="fixed inset-0 z-[70] flex items-start justify-center overflow-y-auto p-4 sm:items-center sm:p-6">
       <div
-        className="animate-fade-in fixed inset-0 backdrop-blur-[3px]"
+        className="fixed inset-0 backdrop-blur-[3px]"
         style={{ backgroundColor: 'var(--dm-scrim)' }}
         onClick={onClose}
       />
@@ -247,7 +254,7 @@ export function Modal({ open, onClose, title, description, children, footer, siz
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className={cx('popover animate-fade-up relative z-10 my-auto w-full rounded-2xl', width)}
+        className={cx('popover relative z-10 my-auto w-full rounded-2xl', width)}
       >
         <div className="flex items-start justify-between gap-4 border-b border-line px-6 py-4">
           <div>

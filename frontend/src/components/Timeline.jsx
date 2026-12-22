@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckCheck,
   Clock3,
+  CloudOff,
   Mail,
   MessageSquare,
   Phone,
@@ -31,10 +32,11 @@ const MEMORY = {
   synced: { label: 'Memory synced', tone: 'good', icon: CheckCheck },
   pending: { label: 'Sync pending', tone: 'warn', icon: Clock3 },
   failed: { label: 'Sync failed', tone: 'bad', icon: AlertTriangle },
+  not_configured: { label: 'Not configured', tone: 'neutral', icon: CloudOff },
 }
 
 function MemoryStatus({ status }) {
-  const meta = MEMORY[status] ?? MEMORY.synced
+  const meta = MEMORY[status] ?? MEMORY.not_configured
   const Icon = meta.icon
   return (
     <span
@@ -43,7 +45,7 @@ function MemoryStatus({ status }) {
         meta.tone === 'good' && 'text-good-ink',
         meta.tone === 'warn' && 'text-warn-ink',
         meta.tone === 'bad' && 'text-bad-ink',
-        !MEMORY[status] && 'text-ink-3',
+        meta.tone === 'neutral' && 'text-ink-3',
       )}
     >
       <Icon className="size-3.5" />
@@ -142,22 +144,35 @@ function Composer({ dealId, onSaved }) {
   )
 }
 
-export default function Timeline({ dealId, interactions = [], highlightId, highlightKey, onSaved }) {
-  const [flash, setFlash] = useState(null)
+export default function Timeline({
+  dealId,
+  interactions = [],
+  highlightId,
+  highlightKey,
+  onSaved,
+  onDismissHighlight,
+}) {
+  const [dismissedKey, setDismissedKey] = useState(null)
   const itemRefs = useRef(new Map())
+  const activeHighlight =
+    highlightId && dismissedKey !== (highlightKey ?? highlightId) ? highlightId : null
 
   useEffect(() => {
     if (!highlightId) return
     const node = itemRefs.current.get(highlightId)
     if (!node) return
     node.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    setFlash(highlightId)
-    const t = setTimeout(() => setFlash(null), 1800)
-    return () => clearTimeout(t)
   }, [highlightId, highlightKey])
+
+  const dismissHighlight = () => {
+    setDismissedKey(highlightKey ?? highlightId)
+    onDismissHighlight?.()
+  }
 
   const sorted = [...interactions].sort((a, b) => new Date(b.date) - new Date(a.date))
   const synced = sorted.filter((i) => i.memoryStatus === 'synced').length
+  const notConfigured = sorted.filter((i) => i.memoryStatus === 'not_configured').length
+  const externalTotal = sorted.length - notConfigured
 
   return (
     <section className="card overflow-hidden" aria-label="Interaction timeline">
@@ -169,7 +184,11 @@ export default function Timeline({ dealId, interactions = [], highlightId, highl
           </span>
         </div>
         <span className="text-[12.5px] text-ink-3">
-          {sorted.length ? `${synced} of ${sorted.length} synced` : 'Nothing captured yet'}
+          {!sorted.length
+            ? 'Nothing captured yet'
+            : externalTotal === 0
+              ? 'External memory not configured'
+              : `${synced} of ${externalTotal} synced`}
         </span>
       </header>
 
@@ -187,7 +206,7 @@ export default function Timeline({ dealId, interactions = [], highlightId, highl
           {sorted.map((item) => {
             const meta = TYPE_META[item.type] ?? TYPE_META.note
             const Icon = meta.icon
-            const isFlash = flash === item.id
+            const isFlash = activeHighlight === item.id
             return (
               <li
                 key={item.id}
@@ -226,6 +245,19 @@ export default function Timeline({ dealId, interactions = [], highlightId, highl
                     </div>
                     <span className="font-mono text-[11.5px] text-ink-3">{item.id}</span>
                   </div>
+
+                  {isFlash && (
+                    <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-mark-border bg-panel px-3 py-1.5">
+                      <span className="text-[12px] font-medium text-ink">Cited interaction</span>
+                      <button
+                        type="button"
+                        onClick={dismissHighlight}
+                        className="text-[12px] font-medium text-brand-2 hover:underline"
+                      >
+                        Dismiss highlight
+                      </button>
+                    </div>
+                  )}
 
                   <p className="mt-2.5 text-[13.5px] leading-[1.65] whitespace-pre-line text-ink-2">{item.content}</p>
 
