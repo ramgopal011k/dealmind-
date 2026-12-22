@@ -1,5 +1,5 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import httpx
@@ -416,3 +416,112 @@ def test_auto_brief_quota_exhaustion_never_blocks_saving_interactions(settings, 
         assert brief["generation_mode"] == "deterministic"
         assert brief["status"] == "ready"
         _assert_quotes_verbatim(brief, {note["id"]: note})
+
+
+def test_fresh_updating_brief_does_not_schedule_duplicate_task(settings, groq_stub):
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        return _brief_payload_for_latest(request)
+
+    groq_stub(respond)
+    alice = make_account(uuid4())
+    seed_profile(settings, alice)
+    configured = settings.model_copy(update={"groq_api_key": SecretStr("test-key")})
+
+    with account_client(configured, alice) as client:
+        deal = post_deal(client)
+        post_note(client, deal["id"], "Buyer asked about SSO timeline.")
+
+        # Mark the brief as recently updating (well within timeout).
+        database = client.app.state.database
+        with database.engine.begin() as connection:
+            connection.execute(
+                database.briefs.update()
+                .where(database.briefs.c.deal_id == UUID(deal["id"]))
+                .values(status="updating", updated_at=datetime.now(UTC) - timedelta(seconds=10))
+            )
+        calls.clear()
+
+        res = client.get(f"/api/deals/{deal['id']}/brief")
+        assert res.status_code == 200
+        assert res.json()["status"] == "updating"
+        assert len(calls) == 0
+
+
+def test_expired_updating_brief_retries_and_schedules_regeneration(settings, groq_stub):
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        return _brief_payload_for_latest(request)
+
+    groq_stub(respond)
+    alice = make_account(uuid4())
+    seed_profile(settings, alice)
+    configured = settings.model_copy(update={"groq_api_key": SecretStr("test-key")})
+
+    with account_client(configured, alice) as client:
+        deal = post_deal(client)
+        note = post_note(client, deal["id"], "Buyer requested SOC 2 Type II report.")
+
+        # Simulate a stuck background task whose updated_at is past the timeout.
+        expired_at = datetime.now(UTC) - timedelta(seconds=180)
+        database = client.app.state.database
+        with database.engine.begin() as connection:
+            connection.execute(
+                database.briefs.update()
+                .where(database.briefs.c.deal_id == UUID(deal["id"]))
+                .values(status="updating", updated_at=expired_at)
+            )
+        calls.clear()
+
+        res = client.get(f"/api/deals/{deal['id']}/brief")
+        assert res.status_code == 200
+        assert res.json()["status"] == "updating"
+        assert len(calls) == 1
+
+        # Subsequent read sees the healed ready brief with no extra LLM call.
+        healed = client.get(f"/api/deals/{deal['id']}/brief").json()
+        assert healed["status"] == "ready"
+        assert healed["generation_mode"] == "ai"
+        assert healed["is_stale"] is False
+        assert note["id"] in healed["supporting_interaction_ids"]
+        assert len(calls) == 1
+
+
+def test_expired_updating_brief_without_llm_falls_back_cleanly(settings):
+    alice = make_account(uuid4())
+    seed_profile(settings, alice)
+    unconfigured = settings.model_copy(update={"groq_api_key": None})
+
+    with account_client(unconfigured, alice) as client:
+        deal = post_deal(client)
+        note = post_note(client, deal["id"], "Legal review is delaying signature.")
+
+        # Simulate a stuck "updating" brief with no LLM configured.
+        expired_at = datetime.now(UTC) - timedelta(seconds=180)
+        database = client.app.state.database
+        with database.engine.begin() as connection:
+            connection.execute(
+                database.briefs.update()
+                .where(database.briefs.c.deal_id == UUID(deal["id"]))
+                .values(status="updating", updated_at=expired_at)
+            )
+
+        res = client.get(f"/api/deals/{deal['id']}/brief")
+        assert res.status_code == 200
+        data = res.json()
+        assert data["status"] == "ready"
+        assert data["generation_mode"] == "deterministic"
+        assert data["is_stale"] is False
+        _assert_quotes_verbatim(data, {note["id"]: note})
+
+        with database.engine.connect() as connection:
+            stored_status = connection.scalar(
+                select(database.briefs.c.status).where(
+                    database.briefs.c.deal_id == UUID(deal["id"])
+                )
+            )
+        assert stored_status == "ready"

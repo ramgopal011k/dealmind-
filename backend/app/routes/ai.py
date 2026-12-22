@@ -11,7 +11,9 @@ from ..services.brief_service import (
     generate_and_save_brief,
     get_brief,
     interaction_cursor,
+    is_brief_updating_expired,
     mark_brief_updating,
+    reclaim_updating_brief,
     save_brief,
 )
 from ..services.llm_service import LLMService
@@ -54,38 +56,57 @@ async def read_brief(
     can_refresh_ai = bool(history) and llm.client is not None
 
     if existing is not None:
-        if existing.is_stale and existing.status != "updating":
+        if existing.status == "updating":
             if can_refresh_ai:
-                await run_in_threadpool(mark_brief_updating, database, deal.id)
-                background_tasks.add_task(
-                    generate_and_save_brief,
-                    database,
-                    deal.id,
-                    user_id,
-                    llm,
-                    memory,
-                    quota_limits,
-                    bucket="auto_brief",
-                )
-                return existing.model_copy(update={"status": "updating", "is_stale": True})
-            concerns = await run_in_threadpool(database.list_concerns, deal.id)
-            objections = await run_in_threadpool(database.list_objections, deal.id)
-            latest_id, count = interaction_cursor(history)
-            detail = assess_deal(deal, history, datetime.now(UTC), concerns=concerns, objections=objections)
-            rebuilt = build_deterministic_brief(
-                deal, history, concerns, objections, risk_level=detail.risk_level.lower(), status="ready"
-            )
-            return await run_in_threadpool(
-                save_brief,
+                reclaimed = await run_in_threadpool(reclaim_updating_brief, database, deal.id)
+                if reclaimed:
+                    background_tasks.add_task(
+                        generate_and_save_brief,
+                        database,
+                        deal.id,
+                        user_id,
+                        llm,
+                        memory,
+                        quota_limits,
+                        bucket="auto_brief",
+                    )
+                return existing
+            if not await run_in_threadpool(is_brief_updating_expired, database, deal.id):
+                return existing
+        elif not existing.is_stale:
+            return existing
+
+        if existing.status != "updating" and can_refresh_ai:
+            await run_in_threadpool(mark_brief_updating, database, deal.id)
+            background_tasks.add_task(
+                generate_and_save_brief,
                 database,
                 deal.id,
-                rebuilt,
-                source_latest_interaction_id=latest_id,
-                source_interaction_count=count,
-                generation_mode="deterministic",
-                status="ready",
+                user_id,
+                llm,
+                memory,
+                quota_limits,
+                bucket="auto_brief",
             )
-        return existing
+            return existing.model_copy(update={"status": "updating", "is_stale": True})
+
+        concerns = await run_in_threadpool(database.list_concerns, deal.id)
+        objections = await run_in_threadpool(database.list_objections, deal.id)
+        latest_id, count = interaction_cursor(history)
+        detail = assess_deal(deal, history, datetime.now(UTC), concerns=concerns, objections=objections)
+        rebuilt = build_deterministic_brief(
+            deal, history, concerns, objections, risk_level=detail.risk_level.lower(), status="ready"
+        )
+        return await run_in_threadpool(
+            save_brief,
+            database,
+            deal.id,
+            rebuilt,
+            source_latest_interaction_id=latest_id,
+            source_interaction_count=count,
+            generation_mode="deterministic",
+            status="ready",
+        )
 
     concerns = await run_in_threadpool(database.list_concerns, deal.id)
     objections = await run_in_threadpool(database.list_objections, deal.id)
