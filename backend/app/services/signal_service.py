@@ -28,9 +28,21 @@ RESOLUTION = re.compile(
     rf"(?<!not )(?<!not yet )(?:resolved|approved|cleared) (?:the )?(?P<object>{TOPIC_PATTERN}))\b",
     re.I,
 )
+CLAUSE_SPLIT = re.compile(
+    r"[.!?;\n]+|(?:,\s*)?\b(?:but|however|although|though|yet|while|whereas)\b\s*,?\s*",
+    re.I,
+)
 POSTPONEMENT = re.compile(r"\b(postponed|deferred|rescheduled|delayed)\b", re.I)
 NEGATIVE = re.compile(r"\b(negative feedback|unhappy|dissatisfied|disappointed)\b", re.I)
-NEGATION = re.compile(r"\b(?:no|never|(?:was|were|did|is|are) not)\b", re.I)
+NEGATION = re.compile(
+    r"\b(?:no|not|never|none|nothing|neither|without|"
+    r"(?:isn|aren|wasn|weren|don|doesn|didn|won|can|couldn|wouldn|shouldn)'t)\b",
+    re.I,
+)
+
+
+def _as_utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 @dataclass(frozen=True)
@@ -58,6 +70,7 @@ class BackfillSummary:
     concerns_created: int = 0
     objections_created: int = 0
     signals_resolved: int = 0
+    signals_reopened: int = 0
     skipped_existing: int = 0
 
     def add(self, other: "BackfillSummary") -> None:
@@ -65,6 +78,7 @@ class BackfillSummary:
         self.concerns_created += other.concerns_created
         self.objections_created += other.objections_created
         self.signals_resolved += other.signals_resolved
+        self.signals_reopened += other.signals_reopened
         self.skipped_existing += other.skipped_existing
 
 
@@ -86,12 +100,13 @@ def extract_interaction_signals(interaction: Interaction) -> ExtractedSignals:
     objections: dict[str, SignalCandidate] = {}
     resolved_topics: dict[str, None] = {}
 
-    for raw_sentence in re.split(r"[.!?;\n]+", text):
+    for raw_sentence in CLAUSE_SPLIT.split(text):
         quote = raw_sentence.strip()
         if not quote:
             continue
         objection = OBJECTION.search(quote)
         resolution = RESOLUTION.search(quote)
+        postponement = POSTPONEMENT.search(quote)
         negative = NEGATION.search(quote)
         if resolution and not negative and not objection:
             topic = (resolution["subject"] or resolution["object"]).casefold()
@@ -101,14 +116,15 @@ def extract_interaction_signals(interaction: Interaction) -> ExtractedSignals:
             continue
 
         topics = list(TOPIC.finditer(quote))
-        start, end = objection.span() if objection else (0, 0)
+        anchor = objection or postponement
+        start, end = anchor.span() if anchor else (0, 0)
         closest = min(
             topics,
             key=lambda match: max(start - match.end(), match.start() - end, 0),
             default=None,
         )
         topic = _topic_key(quote, closest)
-        if CONCERN.search(quote) and not negative:
+        if (CONCERN.search(quote) or postponement) and not negative:
             concerns[topic] = SignalCandidate(
                 kind="concern",
                 label="Concern mentioned",
@@ -148,6 +164,8 @@ def _apply_extracted(
     summary = BackfillSummary(processed_interactions=1)
     workspace_id = database.workspace_id
     deal_id = interaction.deal_id
+    interactions_table = database.interactions
+    interaction_ts = _as_utc(interaction.timestamp)
 
     for table, candidates, created_attr in (
         (database.concerns, extracted.concerns, "concerns_created"),
@@ -156,18 +174,55 @@ def _apply_extracted(
         if not candidates:
             continue
         fingerprints = [candidate.fingerprint for candidate in candidates]
-        existing = set(
-            connection.scalars(
-                select(table.c.fingerprint).where(
-                    table.c.workspace_id == workspace_id,
-                    table.c.deal_id == deal_id,
-                    table.c.fingerprint.in_(fingerprints),
-                )
-            ).all()
-        )
+        existing_rows = connection.execute(
+            select(
+                table.c.id,
+                table.c.fingerprint,
+                table.c.status,
+                interactions_table.c.timestamp.label("source_ts"),
+            )
+            .outerjoin(
+                interactions_table,
+                (table.c.source_interaction_id == interactions_table.c.id)
+                & (table.c.workspace_id == interactions_table.c.workspace_id)
+                & (table.c.deal_id == interactions_table.c.deal_id),
+            )
+            .where(
+                table.c.workspace_id == workspace_id,
+                table.c.deal_id == deal_id,
+                table.c.fingerprint.in_(fingerprints),
+            )
+        ).all()
+        existing_by_fp = {row.fingerprint: row for row in existing_rows}
         for candidate in candidates:
-            if candidate.fingerprint in existing:
-                summary.skipped_existing += 1
+            existing_row = existing_by_fp.get(candidate.fingerprint)
+            if existing_row is not None:
+                if (
+                    existing_row.status == "resolved"
+                    and existing_row.source_ts is not None
+                    and interaction_ts > _as_utc(existing_row.source_ts)
+                ):
+                    result = connection.execute(
+                        update(table)
+                        .where(
+                            table.c.workspace_id == workspace_id,
+                            table.c.id == existing_row.id,
+                            table.c.status == "resolved",
+                        )
+                        .values(
+                            status="open",
+                            source_interaction_id=candidate.source_interaction_id,
+                            quote=candidate.quote,
+                            detail=candidate.detail,
+                            updated_at=now,
+                        )
+                    )
+                    if result.rowcount:
+                        summary.signals_reopened += result.rowcount
+                    else:
+                        summary.skipped_existing += 1
+                else:
+                    summary.skipped_existing += 1
                 continue
             values = {
                 "id": uuid4(),
@@ -191,13 +246,12 @@ def _apply_extracted(
                 with connection.begin_nested():
                     connection.execute(table.insert().values(**values))
                 setattr(summary, created_attr, getattr(summary, created_attr) + 1)
-                existing.add(candidate.fingerprint)
+                existing_by_fp[candidate.fingerprint] = None
             except IntegrityError:
                 # Another writer inserted the same fingerprint concurrently; never overwrite it.
                 summary.skipped_existing += 1
 
     if extracted.resolved_topics:
-        interactions_table = database.interactions
         for kind, table in (("concern", database.concerns), ("objection", database.objections)):
             fps = [signal_fingerprint(kind, topic) for topic in extracted.resolved_topics]
             open_rows = connection.execute(
@@ -215,12 +269,10 @@ def _apply_extracted(
                     table.c.status == "open",
                 )
             ).all()
-            interaction_ts = interaction.timestamp.astimezone(UTC)
             to_resolve = [
                 row_id
                 for row_id, source_ts in open_rows
-                if (source_ts.replace(tzinfo=UTC) if source_ts.tzinfo is None else source_ts.astimezone(UTC))
-                <= interaction_ts
+                if _as_utc(source_ts) <= interaction_ts
             ]
             if to_resolve:
                 result = connection.execute(

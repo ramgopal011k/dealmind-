@@ -87,8 +87,8 @@ def test_extraction_preserves_resolved_and_dismissed_signals_and_respects_worksp
                 .values(status="resolved", updated_at=now)
             )
 
-        # Follow-up note repeating both topics must not recreate or overwrite them.
-        post_note(
+        # Follow-up note repeating both topics: dismissed stays dismissed, resolved reopens.
+        follow_up = post_note(
             client,
             deal["id"],
             "Again, concerns about data residency. Again, the deal is blocked by budget.",
@@ -99,9 +99,13 @@ def test_extraction_preserves_resolved_and_dismissed_signals_and_respects_worksp
         assert [(c.id, c.status, c.fingerprint) for c in concerns_after] == [
             (concern.id, "dismissed", concern.fingerprint)
         ]
-        assert [(o.id, o.status, o.fingerprint) for o in objections_after] == [
-            (objection.id, "resolved", objection.fingerprint)
-        ]
+        assert len(objections_after) == 1
+        reopened = objections_after[0]
+        assert reopened.id == objection.id
+        assert reopened.status == "open"
+        assert reopened.fingerprint == objection.fingerprint
+        assert reopened.source_interaction_id == UUID(follow_up["id"])
+        assert reopened.quote == "Again, the deal is blocked by budget"
 
 
 def test_resolution_sentence_resolves_open_signal_without_changing_dismissed(client):
@@ -245,3 +249,125 @@ def test_backfill_cli_entrypoint(settings, monkeypatch):
         assert objections[0].quote == "The security review is blocked"
     finally:
         database.engine.dispose()
+
+
+def test_resolved_signal_reopens_only_on_newer_interaction_and_dismissed_never_reopens(settings):
+    from app.backfill_signals import run_backfill
+
+    with workspace_client(settings) as client:
+        deal_id = UUID(post_deal(client, company_name="Reopen Co")["id"])
+        database = client.app.state.database
+        repo = WorkspaceDatabase(database, TEST_WORKSPACE)
+        base = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+
+        first = repo.create_interaction(
+            deal_id,
+            InteractionCreate(
+                type="call",
+                title="Initial call",
+                content="Concerns about data residency. The security review is blocked.",
+                date=base,
+            ),
+            "not_configured",
+        )
+        from app.services.signal_service import persist_interaction_signals
+
+        persist_interaction_signals(repo, first)
+        objection, = repo.list_objections(deal_id)
+        data_residency = next(c for c in repo.list_concerns(deal_id) if "data residency" in c.quote.lower())
+        assert objection.status == "open"
+        assert data_residency.status == "open"
+
+        resolved_at = base + timedelta(hours=1)
+        with database.engine.begin() as connection:
+            connection.execute(
+                database.concerns.update()
+                .where(database.concerns.c.id == data_residency.id)
+                .values(status="resolved", updated_at=resolved_at)
+            )
+            connection.execute(
+                database.objections.update()
+                .where(database.objections.c.id == objection.id)
+                .values(status="dismissed", updated_at=resolved_at)
+            )
+
+        # Re-running backfill on the same history must NOT reopen the resolved concern or dismissed objection.
+        summary_same = run_backfill(database)
+        assert summary_same.concerns_created == 0
+        assert summary_same.objections_created == 0
+        assert summary_same.signals_resolved == 0
+        assert next(c for c in repo.list_concerns(deal_id) if c.id == data_residency.id).status == "resolved"
+        assert repo.list_objections(deal_id)[0].status == "dismissed"
+
+        # A newer interaction re-raising both topics reopens the resolved concern and leaves dismissed alone.
+        newer = repo.create_interaction(
+            deal_id,
+            InteractionCreate(
+                type="email",
+                title="Follow-up email",
+                content="Data residency concerns resurfaced. The security review is blocked again.",
+                date=base + timedelta(days=1),
+            ),
+            "not_configured",
+        )
+        persist_interaction_signals(repo, newer)
+
+        reloaded_concern = next(c for c in repo.list_concerns(deal_id) if c.id == data_residency.id)
+        reloaded_objection = repo.list_objections(deal_id)[0]
+        assert reloaded_concern.status == "open"
+        assert reloaded_concern.source_interaction_id == newer.id
+        assert reloaded_concern.quote == "Data residency concerns resurfaced"
+        assert reloaded_concern.updated_at > resolved_at
+        assert reloaded_objection.status == "dismissed"
+
+
+def test_scoped_negation_only_cancels_its_own_clause():
+    from app.schemas.interaction import Interaction
+    from app.services.signal_service import extract_interaction_signals
+
+    def _interaction(content: str) -> Interaction:
+        return Interaction(
+            id=uuid4(),
+            deal_id=uuid4(),
+            type="note",
+            title="Test",
+            content=content,
+            date=datetime(2026, 12, 1, 10, 0, tzinfo=UTC),
+            timestamp=datetime(2026, 12, 1, 10, 0, tzinfo=UTC),
+            sentiment="neutral",
+            memory_sync_status="not_configured",
+            created_at=datetime(2026, 12, 1, 10, 0, tzinfo=UTC),
+        )
+
+    # Pure negations extract nothing.
+    assert extract_interaction_signals(_interaction("No security concerns.")).concerns == []
+    assert extract_interaction_signals(_interaction("No security concerns.")).objections == []
+    neg_blocked = extract_interaction_signals(_interaction("The security review is not blocked."))
+    assert neg_blocked.concerns == []
+    assert neg_blocked.objections == []
+
+    # Contrastive clause: security negated, budget postponement extracted.
+    c1 = extract_interaction_signals(
+        _interaction("No security concerns, but the budget approval is postponed.")
+    )
+    all_c1 = c1.concerns + c1.objections
+    assert len(all_c1) == 1
+    assert "postponed" in all_c1[0].quote.lower()
+    assert "security" not in all_c1[0].quote.lower()
+
+    # Semicolon clause: compliance negated, legal blocker extracted.
+    c2 = extract_interaction_signals(
+        _interaction("Not worried about compliance; legal review is blocked.")
+    )
+    assert c2.concerns == []
+    assert len(c2.objections) == 1
+    assert "legal review is blocked" in c2.objections[0].quote.lower()
+
+    # Contraction negation + "however": pricing negated, SOC2 delay extracted.
+    c3 = extract_interaction_signals(
+        _interaction("They aren't concerned about pricing, however SOC2 review is delayed.")
+    )
+    all_c3 = c3.concerns + c3.objections
+    assert len(all_c3) == 1
+    assert "delayed" in all_c3[0].quote.lower()
+    assert "pricing" not in all_c3[0].quote.lower()

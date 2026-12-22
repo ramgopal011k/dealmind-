@@ -202,8 +202,8 @@ def test_patch_concern_and_objection_lifecycle_and_reextraction_preservation(set
         assert all(item["id"] != objection["id"] for item in intel["objections"])
         assert all(item["id"] != concern["id"] for item in intel["concerns"])
 
-        # Persisted rows stay resolved/dismissed across new interaction & backfill re-extraction.
-        post_note(
+        # Resolved concern reopens on newer interaction; dismissed objection stays dismissed.
+        followup_note = post_note(
             client,
             deal["id"],
             "Mentioned data residency concerns again. Security review is blocked again.",
@@ -212,7 +212,8 @@ def test_patch_concern_and_objection_lifecycle_and_reextraction_preservation(set
         after_reextract = client.get(f"/api/deals/{deal['id']}").json()
         reloaded_concern = next(c for c in after_reextract["concerns"] if c["id"] == concern["id"])
         reloaded_objection = next(o for o in after_reextract["objections"] if o["id"] == objection["id"])
-        assert reloaded_concern["status"] == "resolved"
+        assert reloaded_concern["status"] == "open"
+        assert reloaded_concern["source_interaction_id"] == followup_note["id"]
         assert reloaded_objection["status"] == "dismissed"
 
         # Reopen objection -> returns to open_objections and risks.
