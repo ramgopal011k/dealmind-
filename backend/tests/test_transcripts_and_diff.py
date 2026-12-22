@@ -1,0 +1,213 @@
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+import pytest
+from conftest import TEST_WORKSPACE, add_workspace, post_deal, post_note, workspace_client
+
+from app.services.transcript_service import MAX_TRANSCRIPT_BYTES, parse_transcript
+
+
+OTHER_WORKSPACE = UUID(int=2)
+
+
+# --- Unit tests for transcript parsing ---
+
+
+def test_parse_vtt_preserves_speaker_labels_and_strips_headers():
+    raw = """WEBVTT
+
+NOTE internal recording note
+
+00:00:01.000 --> 00:00:04.000
+<v Priya Sharma>Security review is still pending.</v>
+
+00:00:05.000 --> 00:00:08.500
+<v Rhea Kapoor>I will send the SOC 2 report by 2026-05-12.</v>
+"""
+    parsed = parse_transcript(raw, filename="discovery.vtt")
+    assert "WEBVTT" not in parsed
+    assert "-->" not in parsed
+    assert "NOTE internal" not in parsed
+    assert "Priya Sharma: Security review is still pending." in parsed
+    assert "Rhea Kapoor: I will send the SOC 2 report by 2026-05-12." in parsed
+
+
+def test_parse_srt_preserves_speaker_labels_and_strips_cue_numbers():
+    raw = """1
+00:00:01,000 --> 00:00:03,500
+Alice: We need data residency in India.
+
+2
+00:00:04,000 --> 00:00:07,000
+Bob: I will share the residency memo tomorrow.
+"""
+    parsed = parse_transcript(raw, filename="call.srt")
+    assert "-->" not in parsed
+    assert "\n1\n" not in f"\n{parsed}\n"
+    assert "Alice: We need data residency in India." in parsed
+    assert "Bob: I will share the residency memo tomorrow." in parsed
+
+
+def test_parse_txt_and_md_preserves_speaker_labels():
+    raw = "# Discovery Call\n\nAlice: Budget is approved.\nBob: Great, I will send the proposal today.\n"
+    parsed_txt = parse_transcript(raw, filename="notes.txt")
+    parsed_md = parse_transcript(raw, filename="notes.md")
+    assert "Alice: Budget is approved." in parsed_txt
+    assert "Bob: Great, I will send the proposal today." in parsed_txt
+    assert "Alice: Budget is approved." in parsed_md
+
+
+# --- API tests: upload/paste, 256 KB limit, extension checks ---
+
+
+def test_upload_vtt_transcript_saves_parsed_text_and_extracts_records(client):
+    deal = post_deal(client, company_name="Acme Corp")
+    vtt = """WEBVTT
+
+00:00:01.000 --> 00:00:04.000
+<v Priya Sharma>Security review is still pending.</v>
+
+00:00:05.000 --> 00:00:09.000
+<v Rhea Kapoor>I will send the SOC 2 report by 2026-05-12.</v>
+"""
+    resp = client.post(
+        f"/api/deals/{deal['id']}/transcripts",
+        files={"file": ("discovery.vtt", vtt.encode("utf-8"), "text/vtt")},
+        data={"interaction_type": "call", "title": "Security discovery call"},
+    )
+    assert resp.status_code == 201, resp.text
+    saved = resp.json()
+    assert saved["interaction_type"] == "call"
+    assert "WEBVTT" not in saved["content"]
+    assert "-->" not in saved["content"]
+    assert "Priya Sharma: Security review is still pending." in saved["content"]
+    assert "Rhea Kapoor: I will send the SOC 2 report by 2026-05-12." in saved["content"]
+
+    detail = client.get(f"/api/deals/{deal['id']}").json()
+    assert len(detail["concerns"]) >= 1
+    assert len(detail["commitments"]) == 1
+    assert detail["commitments"][0]["due_date"] == "2026-05-12"
+
+
+def test_rejects_transcript_over_256kb_upload_and_paste(client):
+    deal = post_deal(client, company_name="Big Transcript Co")
+    oversized_bytes = b"Alice: " + (b"x" * MAX_TRANSCRIPT_BYTES)
+    assert len(oversized_bytes) > MAX_TRANSCRIPT_BYTES
+
+    upload_resp = client.post(
+        f"/api/deals/{deal['id']}/transcripts",
+        files={"file": ("huge.txt", oversized_bytes, "text/plain")},
+        data={"interaction_type": "call"},
+    )
+    assert upload_resp.status_code == 413
+
+    paste_resp = client.post(
+        f"/api/deals/{deal['id']}/transcripts",
+        json={
+            "interaction_type": "meeting",
+            "title": "Huge meeting",
+            "content": oversized_bytes.decode("utf-8"),
+            "filename": "huge.txt",
+        },
+    )
+    assert paste_resp.status_code == 413
+
+
+def test_rejects_unsupported_transcript_extension(client):
+    deal = post_deal(client, company_name="Acme")
+    resp = client.post(
+        f"/api/deals/{deal['id']}/transcripts",
+        files={"file": ("call.pdf", b"%PDF-1.4 fake", "application/pdf")},
+        data={"interaction_type": "call"},
+    )
+    assert resp.status_code == 422
+
+
+def test_rejects_empty_transcript_after_stripping_headers(client):
+    deal = post_deal(client, company_name="Acme")
+    vtt_only_headers = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n\n"
+    resp = client.post(
+        f"/api/deals/{deal['id']}/transcripts",
+        files={"file": ("empty.vtt", vtt_only_headers.encode("utf-8"), "text/vtt")},
+        data={"interaction_type": "call"},
+    )
+    assert resp.status_code == 422
+
+
+# --- What Changed diff (strictly from persisted records) ---
+
+
+def test_what_changed_diff_first_meeting_empty_baseline(client):
+    deal = post_deal(client, company_name="Fresh Co")
+    diff = client.get(f"/api/deals/{deal['id']}/diff")
+    assert diff.status_code == 200
+    body = diff.json()
+    assert body["has_baseline"] is False
+    assert body["anchor_type"] == "none"
+    assert "First meeting" in body["message"]
+    assert body["new_interactions"] == []
+    assert body["deal_changes"] == []
+
+
+def test_what_changed_diff_from_previous_meeting_and_stored_records(client):
+    deal = post_deal(client, company_name="Repeat Co", stage="Discovery", deal_value=100000)
+    t0 = datetime(2026, 5, 1, 10, 0, tzinfo=UTC)
+    t1 = t0 + timedelta(days=3)
+
+    # First meeting
+    m1 = post_note(
+        client,
+        deal["id"],
+        content="Security review is still pending. I will send the deck by 2026-05-05.",
+        type="meeting",
+        date=t0.isoformat(),
+    )
+    # Second meeting + deal change + commitment done + signal resolved
+    m2 = post_note(
+        client,
+        deal["id"],
+        content="Approval is blocked on legal review. Customer will share redlines by 2026-05-10.",
+        type="call",
+        date=t1.isoformat(),
+    )
+    client.patch(f"/api/deals/{deal['id']}", json={"stage": "Proposal", "deal_value": 150000})
+
+    detail = client.get(f"/api/deals/{deal['id']}").json()
+    assert len(detail["concerns"]) >= 1
+    assert len(detail["commitments"]) >= 1
+    concern_id = detail["concerns"][0]["id"]
+    client.patch(f"/api/deals/{deal['id']}/concerns/{concern_id}", json={"status": "resolved"})
+    c1 = next(c for c in detail["commitments"] if c["direction"] == "ours")
+    client.patch(f"/api/deals/{deal['id']}/commitments/{c1['id']}", json={"status": "done"})
+
+    diff_resp = client.get(f"/api/deals/{deal['id']}/diff")
+    assert diff_resp.status_code == 200
+    diff = diff_resp.json()
+    assert diff["has_baseline"] is True
+    assert diff["anchor_type"] == "previous_meeting"
+    assert diff["anchor_interaction_id"] == m1["id"]
+
+    new_ids = {item["id"] for item in diff["new_interactions"]}
+    assert m2["id"] in new_ids
+    assert m1["id"] not in new_ids
+
+    changed_fields = {item["field"] for item in diff["deal_changes"]}
+    assert "stage" in changed_fields
+    assert "deal_value" in changed_fields
+
+    assert any(item["id"] == concern_id for item in diff["resolved_concerns"])
+    assert any(item["id"] == c1["id"] for item in diff["completed_commitments"])
+    assert len(diff["opened_objections"]) >= 1
+
+
+def test_what_changed_diff_workspace_isolation(settings):
+    add_workspace(settings, OTHER_WORKSPACE, "Other WS")
+    with workspace_client(settings, TEST_WORKSPACE) as client, workspace_client(settings, OTHER_WORKSPACE) as other:
+        deal = post_deal(client, company_name="Private Co")
+        assert other.get(f"/api/deals/{deal['id']}/diff").status_code == 404
+        resp = other.post(
+            f"/api/deals/{deal['id']}/transcripts",
+            files={"file": ("call.txt", b"Alice: Hello", "text/plain")},
+            data={"interaction_type": "call"},
+        )
+        assert resp.status_code == 404

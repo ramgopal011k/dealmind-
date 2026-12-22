@@ -409,6 +409,44 @@ class WorkspaceDatabase:
             )
             return {status: int(count) for status, count in rows}
 
+    def get_brief_generated_at(self, deal_id: UUID) -> datetime | None:
+        with self.engine.connect() as connection:
+            return connection.scalar(
+                select(self.briefs.c.generated_at).where(
+                    self.briefs.c.workspace_id == self.workspace_id,
+                    self.briefs.c.deal_id == deal_id,
+                )
+            )
+
+    def create_transcript_interaction(
+        self,
+        deal_id: UUID,
+        *,
+        interaction_type: str,
+        title: str,
+        content: str,
+        memory_sync_status: MemorySyncStatus,
+        date: datetime | None = None,
+    ) -> Interaction:
+        now = datetime.now(UTC)
+        with self.engine.begin() as connection:
+            row = connection.execute(
+                insert(self.interactions)
+                .values(
+                    id=uuid4(),
+                    workspace_id=self.workspace_id,
+                    deal_id=deal_id,
+                    interaction_type=interaction_type,
+                    title=title,
+                    content=content,
+                    timestamp=date or now,
+                    created_at=now,
+                    memory_sync_status=memory_sync_status,
+                )
+                .returning(self.interactions)
+            ).mappings().one()
+            return Interaction.model_validate(row)
+
     def create_interaction(
         self, deal_id: UUID, interaction: InteractionCreate, memory_sync_status: MemorySyncStatus
     ) -> Interaction:

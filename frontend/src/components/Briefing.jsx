@@ -85,10 +85,81 @@ function SectionLabel({ icon: Icon, children, count }) {
   )
 }
 
+function WhatChangedSection({ diff }) {
+  const [open, setOpen] = useState(true)
+  if (!diff) return null
+  const total =
+    (diff.new_interactions?.length ?? 0) +
+    (diff.opened_concerns?.length ?? 0) +
+    (diff.resolved_concerns?.length ?? 0) +
+    (diff.opened_objections?.length ?? 0) +
+    (diff.resolved_objections?.length ?? 0) +
+    (diff.opened_commitments?.length ?? 0) +
+    (diff.completed_commitments?.length ?? 0) +
+    (diff.deal_changes?.length ?? 0)
+
+  return (
+    <div className="border-b border-line bg-inset/60 px-5 py-3">
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        aria-expanded={open}
+        className="flex w-full items-center justify-between gap-2 text-left"
+      >
+        <span className="flex items-center gap-2">
+          <span className="eyebrow">What changed</span>
+          {diff.has_baseline && (
+            <Badge tone={total > 0 ? 'brand' : 'neutral'}>{total}</Badge>
+          )}
+        </span>
+        <span className="text-[12px] text-ink-3">{open ? 'Hide' : 'Show'}</span>
+      </button>
+      {open && (
+        <div className="mt-2.5 space-y-2 text-[13px] text-ink-2">
+          <p className="text-ink-3">{diff.message}</p>
+          {diff.has_baseline && total > 0 && (
+            <ul className="space-y-1.5">
+              {(diff.deal_changes ?? []).map((ev) => (
+                <li key={ev.id}>
+                  <span className="font-medium text-ink">{ev.field}</span>: {ev.old_value ?? '—'} → {ev.new_value ?? '—'}
+                </li>
+              ))}
+              {(diff.new_interactions ?? []).map((i) => (
+                <li key={i.id}>
+                  New {i.interaction_type}: <span className="font-medium text-ink">{i.title || i.interaction_type}</span>
+                </li>
+              ))}
+              {(diff.opened_objections ?? []).map((o) => (
+                <li key={`oo-${o.id}`} className="text-bad-ink">Opened objection: {o.label}</li>
+              ))}
+              {(diff.resolved_objections ?? []).map((o) => (
+                <li key={`ro-${o.id}`} className="text-good-ink">Resolved objection: {o.label}</li>
+              ))}
+              {(diff.opened_concerns ?? []).map((c) => (
+                <li key={`oc-${c.id}`}>Opened concern: {c.label}</li>
+              ))}
+              {(diff.resolved_concerns ?? []).map((c) => (
+                <li key={`rc-${c.id}`} className="text-good-ink">Resolved concern: {c.label}</li>
+              ))}
+              {(diff.opened_commitments ?? []).map((c) => (
+                <li key={`om-${c.id}`}>New commitment ({c.direction}): {c.label}</li>
+              ))}
+              {(diff.completed_commitments ?? []).map((c) => (
+                <li key={`cm-${c.id}`} className="text-good-ink">Commitment {c.status}: {c.label}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function BriefingPanel({
   deal,
   interactions,
   briefing,
+  diff = null,
   status,
   error,
   onGenerate,
@@ -149,6 +220,8 @@ export default function BriefingPanel({
           )}
         </div>
       </header>
+
+      <WhatChangedSection diff={diff} />
 
       {status === 'error' && !hasBriefing ? (
         <ErrorState

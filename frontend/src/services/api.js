@@ -551,6 +551,52 @@ export function workspaceApi(userId) {
     return normalizeInteraction(data.interaction ?? data.data ?? data)
   }
 
+  async function getDealDiff(dealId) {
+    return call(`/api/deals/${encodeURIComponent(dealId)}/diff`)
+  }
+
+  async function uploadTranscript(dealId, { file = null, content = '', filename = 'transcript.txt', type = 'call', title = '' } = {}) {
+    if (file) {
+      const { data: { session }, error } = await authClient().getSession()
+      if (error || !session || session.user.id !== userId) throw new ApiError(messages[401], 401)
+      const form = new FormData()
+      form.append('file', file)
+      form.append('interaction_type', type === 'meeting' ? 'meeting' : 'call')
+      if (title) form.append('title', title)
+      const res = await fetch(`${API_BASE}/api/deals/${encodeURIComponent(dealId)}/transcripts`, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+          'X-Workspace-Timezone': detectBrowserTimezone(),
+        },
+        body: form,
+        cache: 'no-store',
+      })
+      if (!res.ok) {
+        let detail = null
+        try {
+          const payload = await res.json()
+          if (typeof payload?.detail === 'string' && payload.detail.trim()) detail = payload.detail
+        } catch {
+          // ignore
+        }
+        throw new ApiError(detail || messages[res.status] || 'Could not upload transcript.', res.status)
+      }
+      return normalizeInteraction(await res.json())
+    }
+    const data = await call(`/api/deals/${encodeURIComponent(dealId)}/transcripts`, {
+      method: 'POST',
+      body: {
+        interaction_type: type === 'meeting' ? 'meeting' : 'call',
+        title,
+        content,
+        filename,
+      },
+    })
+    return normalizeInteraction(data)
+  }
+
   async function getBrief(dealId) {
     const data = await call(`/api/deals/${encodeURIComponent(dealId)}/brief`)
     return normalizeBriefing(data)
@@ -647,6 +693,8 @@ export function workspaceApi(userId) {
     updateWorkspaceTimezone,
     getInteractions,
     addInteraction,
+    getDealDiff,
+    uploadTranscript,
     getBrief,
     generateBriefing,
     askDealMind,

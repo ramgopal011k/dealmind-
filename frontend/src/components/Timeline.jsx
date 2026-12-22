@@ -8,6 +8,7 @@ import {
   MessageSquare,
   Phone,
   Plus,
+  Upload,
   Users,
 } from 'lucide-react'
 import { useConnection } from '../lib/useConnection'
@@ -54,13 +55,47 @@ function MemoryStatus({ status }) {
   )
 }
 
+const MAX_TRANSCRIPT_BYTES = 256 * 1024
+
 function Composer({ dealId, onSaved }) {
-  const { api: { addInteraction } } = useConnection()
+  const { api: { addInteraction, uploadTranscript } } = useConnection()
   const [type, setType] = useState('note')
   const [content, setContent] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(null)
+  const fileInputRef = useRef(null)
   const { push } = useToast()
+
+  const handleTranscriptFile = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    if (file.size > MAX_TRANSCRIPT_BYTES) {
+      setError('Transcript exceeds maximum size of 256 KB.')
+      return
+    }
+    const lower = file.name.toLowerCase()
+    if (!['.txt', '.md', '.vtt', '.srt'].some((ext) => lower.endsWith(ext))) {
+      setError('Unsupported file format. Upload .txt, .md, .vtt, or .srt.')
+      return
+    }
+    setSaving(true)
+    setError(null)
+    try {
+      const targetType = type === 'meeting' ? 'meeting' : 'call'
+      const saved = await uploadTranscript(dealId, { file, type: targetType })
+      push({
+        title: 'Transcript uploaded',
+        description: `${file.name} parsed with speaker labels preserved.`,
+        tone: 'success',
+      })
+      onSaved?.(saved)
+    } catch (err) {
+      setError(err.message || 'Could not upload transcript.')
+    } finally {
+      setSaving(false)
+    }
+  }
 
   const submit = async (e) => {
     e.preventDefault()
@@ -109,7 +144,30 @@ function Composer({ dealId, onSaved }) {
             {label}
           </button>
         ))}
-        <span className="ml-auto text-[12px] text-ink-3">Queued for Memory Sync on save</span>
+        <span className="ml-auto flex items-center gap-2 text-[12px] text-ink-3">
+          {uploadTranscript && (
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".txt,.md,.vtt,.srt"
+                aria-label="Upload transcript file"
+                className="sr-only"
+                onChange={handleTranscriptFile}
+              />
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-panel px-2.5 text-[12.5px] font-medium text-ink-2 transition-colors hover:border-line-2 hover:text-ink"
+              >
+                <Upload className="size-3.5" aria-hidden="true" />
+                Upload transcript
+              </button>
+            </>
+          )}
+          <span className="hidden sm:inline">Queued for Memory Sync on save</span>
+        </span>
       </div>
 
       <div className="mt-3 flex flex-col gap-2.5 sm:flex-row sm:items-end">

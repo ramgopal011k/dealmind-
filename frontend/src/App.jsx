@@ -32,6 +32,8 @@ const demoWorkspace = {
     updateCommitment: demo.updateCommitment,
     updateWorkspaceTimezone: demo.updateWorkspaceTimezone,
     addInteraction: demo.addInteraction,
+    getDealDiff: demo.getDealDiff,
+    uploadTranscript: demo.uploadTranscript,
     getBrief: demo.getBrief,
     generateBriefing: demo.briefing,
     askDealMind: demo.ask,

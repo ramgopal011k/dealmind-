@@ -797,6 +797,7 @@ function DealWorkspace({ id }) {
       generateBriefing,
       getContacts,
       getDeal,
+      getDealDiff,
       linkDealContact,
       unlinkDealContact,
       updateConcern,
@@ -811,6 +812,10 @@ function DealWorkspace({ id }) {
   const { status, data: loadedDeal, error, reload } = useAsync(() => getDeal(id), [id, mode])
   const { data: workspaceContacts = [], reload: reloadWorkspaceContacts } = useAsync(
     () => (getContacts ? getContacts() : Promise.resolve([])),
+    [id, mode],
+  )
+  const { data: dealDiff = null, reload: reloadDealDiff } = useAsync(
+    () => (getDealDiff ? getDealDiff(id) : Promise.resolve(null)),
     [id, mode],
   )
   const [localDeal, setLocalDeal] = useState(null)
@@ -836,10 +841,12 @@ function DealWorkspace({ id }) {
         interactions: updated.interactions ?? prev?.interactions ?? [],
         concerns: updated.concerns ?? prev?.concerns ?? [],
         objections: updated.objections ?? prev?.objections ?? [],
+        commitments: updated.commitments ?? prev?.commitments ?? [],
       }))
       toast.push({ title: 'Deal updated', tone: 'success' })
+      reloadDealDiff()
     },
-    [id, updateDeal, toast],
+    [id, updateDeal, toast, reloadDealDiff],
   )
 
   const handleUpdateConcern = useCallback(
@@ -862,6 +869,7 @@ function DealWorkspace({ id }) {
           title: nextStatus === 'open' ? 'Concern reopened' : `Concern ${nextStatus}`,
           tone: 'success',
         })
+        reloadDealDiff()
       } catch (err) {
         toast.push({
           title: 'Could not update concern',
@@ -872,7 +880,7 @@ function DealWorkspace({ id }) {
         setBusySignalId(null)
       }
     },
-    [id, updateConcern, toast],
+    [id, updateConcern, toast, reloadDealDiff],
   )
 
   const handleUpdateObjection = useCallback(
@@ -895,6 +903,7 @@ function DealWorkspace({ id }) {
           title: nextStatus === 'open' ? 'Objection reopened' : `Objection ${nextStatus}`,
           tone: 'success',
         })
+        reloadDealDiff()
       } catch (err) {
         toast.push({
           title: 'Could not update objection',
@@ -905,7 +914,7 @@ function DealWorkspace({ id }) {
         setBusySignalId(null)
       }
     },
-    [id, updateObjection, toast],
+    [id, updateObjection, toast, reloadDealDiff],
   )
 
   const handleUpdateCommitment = useCallback(
@@ -928,6 +937,7 @@ function DealWorkspace({ id }) {
           title: nextStatus === 'open' ? 'Commitment reopened' : `Commitment ${nextStatus}`,
           tone: 'success',
         })
+        reloadDealDiff()
       } catch (err) {
         toast.push({
           title: 'Could not update commitment',
@@ -938,7 +948,7 @@ function DealWorkspace({ id }) {
         setBusySignalId(null)
       }
     },
-    [id, updateCommitment, toast],
+    [id, updateCommitment, toast, reloadDealDiff],
   )
 
   const loadBrief = useCallback(async () => {
@@ -1058,11 +1068,12 @@ function DealWorkspace({ id }) {
     (saved) => {
       reload()
       loadBrief()
+      reloadDealDiff()
       if (saved?.id) {
         setTimeout(() => setHighlight({ id: saved.id, key: Date.now() }), 350)
       }
     },
-    [reload, loadBrief],
+    [reload, loadBrief, reloadDealDiff],
   )
 
   if (status === 'error' && error?.status === 404) {
@@ -1284,6 +1295,7 @@ function DealWorkspace({ id }) {
               deal={{ ...deal, interactions }}
               interactions={interactions}
               briefing={briefing.data}
+              diff={dealDiff}
               status={briefing.status}
               error={briefing.error}
               onGenerate={generate}

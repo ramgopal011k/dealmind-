@@ -916,6 +916,88 @@ export const demo = {
     return item
   },
 
+  async getDealDiff(dealId) {
+    await delay(100)
+    const db = load()
+    const interactions = db.interactions
+      .filter((i) => i.dealId === dealId)
+      .sort((a, b) => new Date(a.date) - new Date(b.date))
+    const meetings = interactions.filter((i) => i.type === 'call' || i.type === 'meeting')
+    if (meetings.length < 2) {
+      return {
+        deal_id: dealId,
+        has_baseline: false,
+        anchor_type: 'none',
+        anchor_at: null,
+        anchor_interaction_id: null,
+        message: 'First meeting — no previous baseline yet.',
+        new_interactions: [],
+        opened_concerns: [],
+        resolved_concerns: [],
+        opened_objections: [],
+        resolved_objections: [],
+        opened_commitments: [],
+        completed_commitments: [],
+        deal_changes: [],
+      }
+    }
+    const anchor = meetings[meetings.length - 2]
+    const anchorTs = new Date(anchor.date).getTime()
+    const newInteractions = interactions
+      .filter((i) => new Date(i.date).getTime() > anchorTs)
+      .map((i) => ({ id: i.id, interaction_type: i.type, title: i.title, timestamp: i.date }))
+    return {
+      deal_id: dealId,
+      has_baseline: true,
+      anchor_type: 'previous_meeting',
+      anchor_at: anchor.date,
+      anchor_interaction_id: anchor.id,
+      message: `${newInteractions.length} change${newInteractions.length === 1 ? '' : 's'} since previous meeting.`,
+      new_interactions: newInteractions,
+      opened_concerns: [],
+      resolved_concerns: [],
+      opened_objections: [],
+      resolved_objections: [],
+      opened_commitments: [],
+      completed_commitments: [],
+      deal_changes: [],
+    }
+  },
+
+  async uploadTranscript(dealId, { file = null, content = '', type = 'call', title = '' } = {}) {
+    let raw = content
+    if (file) {
+      if (file.size > 256 * 1024) {
+        const err = new Error('Transcript exceeds maximum size of 256 KB.')
+        err.status = 413
+        throw err
+      }
+      raw = await file.text()
+    } else if (new TextEncoder().encode(raw).length > 256 * 1024) {
+      const err = new Error('Transcript exceeds maximum size of 256 KB.')
+      err.status = 413
+      throw err
+    }
+    const cleaned = raw
+      .replace(/\r\n/g, '\n')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('WEBVTT') && !l.includes('-->') && !/^\d+$/.test(l))
+      .map((l) => l.replace(/<v(?:\.[^>\s]+)*\s+([^>]+)>/i, '$1: ').replace(/<\/?[^>]+>/g, '').trim())
+      .filter(Boolean)
+      .join('\n')
+    if (!cleaned) {
+      const err = new Error('Transcript contains no readable dialogue after parsing.')
+      err.status = 422
+      throw err
+    }
+    return demo.addInteraction(dealId, {
+      type: type === 'meeting' ? 'meeting' : 'call',
+      title: title || cleaned.split('\n')[0].slice(0, 64),
+      content: cleaned,
+    })
+  },
+
   async getBrief(dealId) {
     await delay(120)
     const db = load()
