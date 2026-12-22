@@ -18,12 +18,14 @@ def workspace_schema(
     include_signals: bool = False,
 ) -> MetaData:
     metadata = MetaData(schema=schema)
-    workspaces = Table(
-        "workspaces", metadata,
+    workspace_args = [
         Column("id", Uuid, primary_key=True),
         Column("name", String(200), nullable=False),
-        Column("created_at", DateTime(timezone=True), nullable=False),
-    )
+    ]
+    if include_signals:
+        workspace_args.append(Column("timezone", String(64), nullable=False, server_default="UTC"))
+    workspace_args.append(Column("created_at", DateTime(timezone=True), nullable=False))
+    workspaces = Table("workspaces", metadata, *workspace_args)
     profile_id = Column("id", Uuid, primary_key=True)
     if auth_foreign_key:
         auth_users = Table("users", metadata, Column("id", Uuid, primary_key=True), schema="auth")
@@ -232,5 +234,29 @@ def workspace_schema(
             CheckConstraint("auto_brief_count >= 0", name="ck_ai_usage_auto_brief_count"),
             CheckConstraint("manual_brief_count >= 0", name="ck_ai_usage_manual_brief_count"),
             Index("ix_ai_usage_workspace_date", "workspace_id", "usage_date"),
+        )
+        Table(
+            "deal_events", metadata,
+            Column("id", Uuid, primary_key=True),
+            Column("workspace_id", ForeignKey(workspaces.c.id), nullable=False),
+            Column("deal_id", Uuid, nullable=False),
+            Column("field", String(40), nullable=False),
+            Column("old_value", Text),
+            Column("new_value", Text),
+            Column("changed_by", Uuid),
+            Column("created_at", DateTime(timezone=True), nullable=False),
+            ForeignKeyConstraint(
+                ("deal_id", "workspace_id"), (deals.c.id, deals.c.workspace_id),
+                name="fk_deal_events_deal_workspace",
+            ),
+            ForeignKeyConstraint(
+                ("changed_by", "workspace_id"), (profiles.c.id, profiles.c.workspace_id),
+                name="fk_deal_events_profile_workspace",
+            ),
+            CheckConstraint(
+                "field IN ('stage', 'deal_value', 'status', 'owner_id')",
+                name="ck_deal_events_field",
+            ),
+            Index("ix_deal_events_workspace_deal_created", "workspace_id", "deal_id", "created_at"),
         )
     return metadata

@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Annotated
 from uuid import UUID, uuid4
 
@@ -61,6 +62,7 @@ class Database:
         self.objections = self.metadata.tables[f"{prefix}objections"]
         self.briefs = self.metadata.tables[f"{prefix}briefs"]
         self.ai_usage = self.metadata.tables[f"{prefix}ai_usage"]
+        self.deal_events = self.metadata.tables[f"{prefix}deal_events"]
 
     @staticmethod
     def _enable_foreign_keys(connection, _record):
@@ -75,7 +77,9 @@ class Database:
             row = connection.execute(
                 select(
                     self.profiles.c.id, self.profiles.c.workspace_id,
-                    self.workspaces.c.name.label("workspace_name"), self.profiles.c.email,
+                    self.workspaces.c.name.label("workspace_name"),
+                    self.workspaces.c.timezone.label("workspace_timezone"),
+                    self.profiles.c.email,
                     self.profiles.c.full_name, self.profiles.c.role,
                 )
                 .join(self.workspaces, self.workspaces.c.id == self.profiles.c.workspace_id)
@@ -103,7 +107,7 @@ class Database:
         try:
             with self.engine.begin() as connection:
                 connection.execute(insert(self.workspaces).values(
-                    id=workspace_id, name=workspace_name, created_at=now,
+                    id=workspace_id, name=workspace_name, timezone="UTC", created_at=now,
                 ))
                 connection.execute(insert(self.profiles).values(
                     id=user.id,
@@ -121,10 +125,30 @@ class Database:
             id=user.id,
             workspace_id=workspace_id,
             workspace_name=workspace_name,
+            workspace_timezone="UTC",
             email=email,
             full_name=full_name,
             role="owner",
         )
+
+    def update_workspace_timezone(self, workspace_id: UUID, timezone: str) -> None:
+        with self.engine.begin() as connection:
+            connection.execute(
+                update(self.workspaces)
+                .where(self.workspaces.c.id == workspace_id)
+                .values(timezone=timezone)
+            )
+
+
+TRACKED_DEAL_EVENT_FIELDS = ("stage", "deal_value", "status", "owner_id")
+
+
+def _serialize_deal_event_value(field: str, value) -> str | None:
+    if value is None:
+        return None
+    if field == "deal_value":
+        return str(Decimal(str(value)).quantize(Decimal("0.01")))
+    return str(value)
 
 
 class WorkspaceDatabase:
@@ -139,6 +163,7 @@ class WorkspaceDatabase:
         self.objections = database.objections
         self.briefs = database.briefs
         self.ai_usage = database.ai_usage
+        self.deal_events = database.deal_events
 
     def _deal_query(self):
         return (
@@ -211,7 +236,9 @@ class WorkspaceDatabase:
             raise InvalidOwnerError("Owner must belong to this workspace")
         return owner_name
 
-    def update_deal(self, deal_id: UUID, changes: DealUpdate) -> Deal | None:
+    def update_deal(
+        self, deal_id: UUID, changes: DealUpdate, *, changed_by: UUID | None = None
+    ) -> Deal | None:
         updates = changes.model_dump(exclude_unset=True)
         with self.engine.begin() as connection:
             existing = connection.execute(
@@ -224,7 +251,8 @@ class WorkspaceDatabase:
             owner_name = existing["owner_name"]
             if "owner_id" in updates:
                 owner_name = self._require_owner_name(connection, updates["owner_id"])
-            updates["updated_at"] = datetime.now(UTC)
+            now = datetime.now(UTC)
+            updates["updated_at"] = now
             row = connection.execute(
                 update(self.deals)
                 .where(
@@ -234,7 +262,38 @@ class WorkspaceDatabase:
                 .values(**updates)
                 .returning(self.deals)
             ).mappings().one()
+            events = []
+            for field in TRACKED_DEAL_EVENT_FIELDS:
+                if field not in changes.model_fields_set:
+                    continue
+                old_val = _serialize_deal_event_value(field, existing[field])
+                new_val = _serialize_deal_event_value(field, row[field])
+                if old_val != new_val:
+                    events.append({
+                        "id": uuid4(),
+                        "workspace_id": self.workspace_id,
+                        "deal_id": deal_id,
+                        "field": field,
+                        "old_value": old_val,
+                        "new_value": new_val,
+                        "changed_by": changed_by,
+                        "created_at": now,
+                    })
+            if events:
+                connection.execute(insert(self.deal_events), events)
             return Deal.model_validate({**row, "owner_name": owner_name})
+
+    def list_deal_events(self, deal_id: UUID) -> list[dict]:
+        with self.engine.connect() as connection:
+            rows = connection.execute(
+                select(self.deal_events)
+                .where(
+                    self.deal_events.c.workspace_id == self.workspace_id,
+                    self.deal_events.c.deal_id == deal_id,
+                )
+                .order_by(self.deal_events.c.created_at.asc(), self.deal_events.c.id.asc())
+            )
+            return [dict(row) for row in rows.mappings()]
 
     def _interaction_query(self):
         return select(self.interactions).where(

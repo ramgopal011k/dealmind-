@@ -275,3 +275,100 @@ def test_patch_concern_and_objection_lifecycle_and_reextraction_preservation(set
             f"/api/deals/{other_deal['id']}/objections/{objection['id']}",
             json={"status": "dismissed"},
         ).status_code == 404
+
+
+def test_patch_deal_records_deal_events_for_tracked_changes_only(settings):
+    from app.database import current_account_id
+
+    actor_id = uuid4()
+    other_owner_id = uuid4()
+
+    with workspace_client(settings) as client:
+        database = client.app.state.database
+        _insert_profile(database, actor_id, TEST_WORKSPACE, "actor@example.invalid", "Actor Owner", role="owner")
+        _insert_profile(database, other_owner_id, TEST_WORKSPACE, "rep2@example.invalid", "Rep Two", role="rep")
+        client.app.dependency_overrides[current_account_id] = lambda: actor_id
+
+        deal = post_deal(
+            client,
+            company_name="Event Co",
+            deal_value=10000,
+            stage="Discovery",
+            status="New",
+        )
+        deal_id = UUID(deal["id"])
+        scoped = WorkspaceDatabase(database, TEST_WORKSPACE)
+        assert scoped.list_deal_events(deal_id) == []
+
+        # No-op decimal formatting and untracked summary change must not record events.
+        res_noop = client.patch(
+            f"/api/deals/{deal_id}",
+            json={"deal_value": "10000.00", "summary": "Added summary"},
+        )
+        assert res_noop.status_code == 200, res_noop.text
+        assert scoped.list_deal_events(deal_id) == []
+
+        # Tracked changes record one event per changed field with changed_by attribution.
+        res_change = client.patch(
+            f"/api/deals/{deal_id}",
+            json={
+                "stage": "Proposal",
+                "deal_value": 25000.5,
+                "status": "On Track",
+                "owner_id": str(other_owner_id),
+            },
+        )
+        assert res_change.status_code == 200, res_change.text
+        events = scoped.list_deal_events(deal_id)
+        by_field = {event["field"]: event for event in events}
+        assert set(by_field) == {"stage", "deal_value", "status", "owner_id"}
+        assert by_field["stage"]["old_value"] == "Discovery"
+        assert by_field["stage"]["new_value"] == "Proposal"
+        assert by_field["deal_value"]["old_value"] == "10000.00"
+        assert by_field["deal_value"]["new_value"] == "25000.50"
+        assert by_field["status"]["old_value"] == "New"
+        assert by_field["status"]["new_value"] == "On Track"
+        assert by_field["owner_id"]["old_value"] is None
+        assert by_field["owner_id"]["new_value"] == str(other_owner_id)
+        assert all(event["changed_by"] == actor_id for event in events)
+
+
+def test_workspace_timezone_update_and_role_check(settings):
+    from app.auth import current_account
+    from app.schemas.account import Account
+
+    owner = Account(
+        id=uuid4(),
+        workspace_id=TEST_WORKSPACE,
+        workspace_name="Test workspace",
+        workspace_timezone="UTC",
+        email="owner@example.invalid",
+        full_name="Owner User",
+        role="owner",
+    )
+    rep = owner.model_copy(update={"id": uuid4(), "email": "rep@example.invalid", "role": "rep"})
+
+    with workspace_client(settings) as client:
+        # Rep cannot update workspace timezone.
+        client.app.dependency_overrides[current_account] = lambda: rep
+        denied = client.patch("/api/workspace/timezone", json={"timezone": "Asia/Kolkata"})
+        assert denied.status_code == 403
+
+        # Owner can update to a valid IANA timezone, and /api/me reflects persisted value.
+        client.app.dependency_overrides[current_account] = lambda: owner
+        updated = client.patch("/api/workspace/timezone", json={"timezone": "Asia/Kolkata"})
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["workspace_timezone"] == "Asia/Kolkata"
+
+        database = client.app.state.database
+        with database.engine.connect() as connection:
+            from sqlalchemy import select
+
+            persisted = connection.scalar(
+                select(database.workspaces.c.timezone).where(database.workspaces.c.id == TEST_WORKSPACE)
+            )
+            assert persisted == "Asia/Kolkata"
+
+        # Invalid timezone is rejected.
+        invalid = client.patch("/api/workspace/timezone", json={"timezone": "Not/A_Zone"})
+        assert invalid.status_code == 422

@@ -2,7 +2,7 @@ import logging
 from contextlib import asynccontextmanager
 from math import ceil
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
@@ -11,7 +11,7 @@ from .auth import AccountDependency, TokenVerifier
 from .config import Settings
 from .database import Database
 from .routes import ai, dashboard, deals, interactions
-from .schemas.account import Account
+from .schemas.account import Account, WorkspaceTimezoneUpdate
 from .services.llm_service import AIRateLimited, AIUnavailable, InvalidAIResponse, LLMService
 from .services.memory_service import MemoryService
 from .services.quota_service import AIQuotaExceeded, QuotaLimits
@@ -71,6 +71,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @api.get("/api/me", tags=["account"])
     def me(account: AccountDependency) -> Account:
         return account
+
+    @api.patch("/api/workspace/timezone", tags=["account"])
+    def update_workspace_timezone(
+        payload: WorkspaceTimezoneUpdate,
+        account: AccountDependency,
+        request: Request,
+    ) -> Account:
+        if account.role not in {"owner", "manager"}:
+            raise HTTPException(
+                status_code=403,
+                detail="Only workspace owners and managers can update workspace timezone",
+            )
+        request.app.state.database.update_workspace_timezone(
+            account.workspace_id, payload.timezone
+        )
+        return account.model_copy(update={"workspace_timezone": payload.timezone})
 
     @api.get("/api/health", tags=["health"])
     def health() -> dict[str, str]:

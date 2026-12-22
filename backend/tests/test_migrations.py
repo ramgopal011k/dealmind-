@@ -117,11 +117,21 @@ def test_wave1_migration_normalizes_member_role_and_creates_signal_tables(empty_
     try:
         with database.engine.connect() as connection:
             inspector = inspect(connection)
-            for table_name in ("concerns", "objections", "briefs", "ai_usage"):
+            for table_name in ("concerns", "objections", "briefs", "ai_usage", "deal_events"):
                 assert inspector.has_table(table_name), f"missing {table_name}"
+
+            workspace_cols = {col["name"] for col in inspector.get_columns("workspaces")}
+            assert "timezone" in workspace_cols
+            timezone = connection.scalar(
+                select(database.workspaces.c.timezone).where(database.workspaces.c.id == workspace_id)
+            )
+            assert timezone == "UTC"
 
             usage_cols = {col["name"] for col in inspector.get_columns("ai_usage")}
             assert {"ask_count", "auto_brief_count", "manual_brief_count"} <= usage_cols
+
+            event_indexes = {idx["name"] for idx in inspector.get_indexes("deal_events")}
+            assert "ix_deal_events_workspace_deal_created" in event_indexes
 
             role = connection.scalar(
                 select(database.profiles.c.role).where(database.profiles.c.id == member_id)
@@ -202,7 +212,7 @@ def test_wave1_migration_enables_rls_on_postgres_schema():
         module.op.execute = original_execute
 
     joined = "\n".join(statements)
-    for table in ("concerns", "objections", "briefs", "ai_usage"):
+    for table in ("concerns", "objections", "briefs", "ai_usage", "deal_events"):
         assert f"ALTER TABLE dealmind_accounts.{table} ENABLE ROW LEVEL SECURITY" in joined
         assert f"REVOKE ALL ON TABLE dealmind_accounts.{table} FROM PUBLIC, anon, authenticated" in joined
         assert f"CREATE POLICY workspace_member ON dealmind_accounts.{table}" in joined

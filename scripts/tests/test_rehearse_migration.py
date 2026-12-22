@@ -191,12 +191,12 @@ def test_sqlite_rehearsal_clones_and_upgrades_copy_leaving_source_untouched(tmp_
     src_version, src_roles, src_tables, _ = _sqlite_state(source)
     assert src_version == "0002_workspaces"
     assert src_roles == ["member"]
-    assert not ({"concerns", "objections", "briefs", "ai_usage"} & src_tables)
+    assert not ({"concerns", "objections", "briefs", "ai_usage", "deal_events"} & src_tables)
 
     copy_version, copy_roles, copy_tables, copy_fks = _sqlite_state(copy)
     assert copy_version == report["alembic_head"]["expected"]
     assert copy_roles == ["rep"]
-    assert {"concerns", "objections", "briefs", "ai_usage"} <= copy_tables
+    assert {"concerns", "objections", "briefs", "ai_usage", "deal_events"} <= copy_tables
     assert copy_fks == []
 
 
@@ -456,7 +456,7 @@ class _FakePgConnection:
 
 
 def test_check_postgres_rls_and_grants_passes_and_catches_gaps():
-    tables = ("concerns", "objections", "briefs", "ai_usage")
+    tables = ("concerns", "objections", "briefs", "ai_usage", "deal_events")
     healthy = _FakePgConnection(
         rls_map={t: True for t in tables},
         policy_map={t: 1 for t in tables},
@@ -466,13 +466,14 @@ def test_check_postgres_rls_and_grants_passes_and_catches_gaps():
     assert ok_check["status"] == "passed"
 
     broken = _FakePgConnection(
-        rls_map={"concerns": True, "objections": True, "briefs": False, "ai_usage": True},
-        policy_map={"concerns": 0, "objections": 1, "briefs": 1, "ai_usage": 1},
+        rls_map={"concerns": True, "objections": True, "briefs": False, "ai_usage": True, "deal_events": True},
+        policy_map={"concerns": 0, "objections": 1, "briefs": 1, "ai_usage": 1, "deal_events": 1},
         grants_map={
             "concerns": [],
             "objections": [],
             "briefs": [],
             "ai_usage": [("authenticated", "SELECT")],
+            "deal_events": [],
         },
     )
     bad_check = check_postgres_rls_and_grants(broken, "dealmind")

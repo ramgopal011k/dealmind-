@@ -11,7 +11,7 @@ down_revision = "0002_workspaces"
 branch_labels = None
 depends_on = None
 
-NEW_TABLES = ("concerns", "objections", "briefs", "ai_usage")
+NEW_TABLES = ("concerns", "objections", "briefs", "ai_usage", "deal_events")
 
 
 def _enable_rls(schema):
@@ -62,6 +62,12 @@ def upgrade():
     metadata = workspace_schema(schema, auth_foreign_key=bool(schema), include_signals=True)
     profiles = metadata.tables[f"{prefix}profiles"]
 
+    op.add_column(
+        "workspaces",
+        sa.Column("timezone", sa.String(length=64), nullable=False, server_default="UTC"),
+        schema=schema,
+    )
+
     bind.execute(
         sa.update(profiles).where(profiles.c.role == "member").values(role="rep")
     )
@@ -110,3 +116,4 @@ def downgrade():
     else:
         op.drop_constraint("uq_interactions_id_workspace_deal", "interactions", type_="unique", schema=schema)
         op.drop_constraint("ck_profiles_role", "profiles", type_="check", schema=schema)
+    op.drop_column("workspaces", "timezone", schema=schema)

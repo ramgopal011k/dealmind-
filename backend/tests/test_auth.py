@@ -73,6 +73,7 @@ def test_verified_token_selects_database_workspace_and_ignores_user_metadata(sig
     assert profile.headers["cache-control"] == "private, no-store"
     assert profile.json() == {
         "id": str(user_id), "workspace_id": str(TEST_WORKSPACE), "workspace_name": "Test workspace",
+        "workspace_timezone": "UTC",
         "email": "one@example.invalid", "full_name": "First user", "role": "rep",
     }
     own = client.post("/api/deals", headers=first_headers, json=DEAL_INPUT)

@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from ..database import InvalidOwnerError, WorkspaceDatabase, get_database
+from ..database import InvalidOwnerError, WorkspaceDatabase, current_account_id, get_database
 from ..schemas.deal import Deal, DealCreate, DealUpdate
 from ..schemas.portfolio import DealDetail, DealSummary, Signal
 from ..schemas.signal import ConcernRecord, ConcernUpdate, ObjectionRecord, ObjectionUpdate
@@ -47,10 +47,13 @@ def get_deal(deal: RequestedDeal, database: DatabaseDependency) -> DealDetail:
 
 @router.patch("/{deal_id}")
 def update_deal(
-    deal: RequestedDeal, changes: DealUpdate, database: DatabaseDependency
+    deal: RequestedDeal,
+    changes: DealUpdate,
+    database: DatabaseDependency,
+    user_id: Annotated[UUID | None, Depends(current_account_id)],
 ) -> DealDetail:
     try:
-        updated = database.update_deal(deal.id, changes)
+        updated = database.update_deal(deal.id, changes, changed_by=user_id)
     except InvalidOwnerError as exc:
         raise HTTPException(status_code=422, detail="Deal owner must belong to this workspace") from exc
     if updated is None:
