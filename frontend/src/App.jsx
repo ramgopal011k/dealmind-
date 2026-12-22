@@ -72,7 +72,7 @@ function PrivateWorkspace() {
   const profile = useAsync(() => userId ? getAccount(userId) : null, [userId])
   const [timezoneOverride, setTimezoneOverride] = useState(null)
   const effectiveTimezone =
-    timezoneOverride?.userId === userId ? timezoneOverride.timezone : null
+    userId && timezoneOverride?.userId === userId ? timezoneOverride.timezone : null
   const workspace = useMemo(() => profile.data?.id === userId && profile.data ? {
     mode: 'live',
     isDemo: false,
