@@ -16,6 +16,7 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -228,7 +229,10 @@ def _normalize_host(raw_host: str) -> str:
     if host == "localhost":
         return _LOOPBACK_HOST
     try:
-        if ipaddress.ip_address(host).is_loopback:
+        addr = ipaddress.ip_address(host)
+        if getattr(addr, "ipv4_mapped", None) is not None:
+            addr = addr.ipv4_mapped
+        if addr.is_loopback or addr.is_unspecified:
             return _LOOPBACK_HOST
     except ValueError:
         pass
@@ -241,11 +245,12 @@ def _extract_supabase_project_ref(raw_host: str, username: str | None) -> str | 
     if direct_match:
         return direct_match.group(1)
     if _SUPABASE_POOLER_HOST_RE.search(host):
-        if not username or "." not in username:
+        decoded_user = unquote(username) if username else ""
+        if not decoded_user or "." not in decoded_user:
             raise RehearsalError(
                 "Ambiguous Supabase pooler URL: username must be '<role>.<project-ref>'."
             )
-        role, ref = username.rsplit(".", 1)
+        role, ref = decoded_user.rsplit(".", 1)
         role = role.strip()
         ref = ref.strip().lower()
         if not role or not ref:
@@ -272,7 +277,7 @@ def _parse_and_check_postgres_url(raw_url: str, schema: str) -> tuple[tuple[str,
         raise RehearsalError("Invalid PostgreSQL connection URL.") from exc
     if url.get_backend_name() not in {"postgres", "postgresql"}:
         raise RehearsalError("Connection URL must be a PostgreSQL URL.")
-    bad_params = sorted({key.lower() for key in url.query} & AMBIGUOUS_QUERY_KEYS)
+    bad_params = sorted({unquote(key).lower() for key in url.query} & AMBIGUOUS_QUERY_KEYS)
     if bad_params:
         raise RehearsalError(
             "Refusing ambiguous PostgreSQL URL with connection-override query parameter(s): "
@@ -344,6 +349,14 @@ def clone_postgres_with_pg_dump(
     fd, raw_dump = tempfile.mkstemp(prefix="dealmind-rehearsal-", suffix=".dump")
     os.close(fd)
     dump_path = Path(raw_dump)
+    sanitized_env = {
+        key: value
+        for key, value in os.environ.items()
+        if key.upper() not in {
+            "PGHOST", "PGHOSTADDR", "PGPORT", "PGDATABASE",
+            "PGSERVICE", "PGSERVICEFILE", "PGOPTIONS",
+        }
+    }
     try:
         dump_res = subprocess.run(
             [
@@ -355,6 +368,7 @@ def clone_postgres_with_pg_dump(
                 "--file", str(dump_path),
                 "--dbname", source_url,
             ],
+            env=sanitized_env,
             capture_output=True,
             text=True,
             check=False,
@@ -371,6 +385,7 @@ def clone_postgres_with_pg_dump(
                 "--dbname", copy_url,
                 str(dump_path),
             ],
+            env=sanitized_env,
             capture_output=True,
             text=True,
             check=False,
@@ -658,6 +673,7 @@ def _run_and_verify_backfill(
         run2.concerns_created == 0
         and run2.objections_created == 0
         and run2.signals_resolved == 0
+        and run2.signals_reopened == 0
         and counts_after_run1 == counts_after_run2
     )
     if idempotent:
@@ -768,7 +784,7 @@ def rehearse_postgres(
     copy_schema: str | None = None,
     pre_cloned: bool = False,
 ) -> dict[str, Any]:
-    effective_copy_schema = copy_schema or source_schema
+    effective_copy_schema = source_schema if copy_schema is None else copy_schema
     redacted_source, redacted_copy = validate_postgres_copy_url(
         source_url, copy_url, source_schema, effective_copy_schema,
     )

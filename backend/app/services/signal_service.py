@@ -29,14 +29,14 @@ RESOLUTION = re.compile(
     re.I,
 )
 CLAUSE_SPLIT = re.compile(
-    r"[.!?;\n]+|(?:,\s*)?\b(?:but|however|although|though|yet|while|whereas)\b\s*,?\s*",
+    r"[.!?;\n]+|(?:,\s*)?\b(?:but|however|although|though|(?<!not\s)yet|while|whereas)\b\s*,?\s*",
     re.I,
 )
 POSTPONEMENT = re.compile(r"\b(postponed|deferred|rescheduled|delayed)\b", re.I)
 NEGATIVE = re.compile(r"\b(negative feedback|unhappy|dissatisfied|disappointed)\b", re.I)
 NEGATION = re.compile(
-    r"\b(?:no|not|never|none|nothing|neither|without|"
-    r"(?:isn|aren|wasn|weren|don|doesn|didn|won|can|couldn|wouldn|shouldn)'t)\b",
+    r"\b(?:no|not|never|none|nothing|neither|nor|without|cannot|"
+    r"(?:isn|aren|wasn|weren|hasn|haven|hadn|ain|don|doesn|didn|won|can|couldn|wouldn|shouldn)['’]t)\b",
     re.I,
 )
 
@@ -135,7 +135,7 @@ def extract_interaction_signals(interaction: Interaction) -> ExtractedSignals:
                 source_interaction_id=interaction.id,
                 fingerprint=signal_fingerprint("concern", topic),
             )
-        if not negative and (objection or (closest and "still pending" in quote.casefold())):
+        if objection or (not negative and closest and "still pending" in quote.casefold()):
             objections[topic] = SignalCandidate(
                 kind="objection",
                 label="Possible unresolved objection",
@@ -179,6 +179,7 @@ def _apply_extracted(
                 table.c.id,
                 table.c.fingerprint,
                 table.c.status,
+                table.c.updated_at,
                 interactions_table.c.timestamp.label("source_ts"),
             )
             .outerjoin(
@@ -199,8 +200,8 @@ def _apply_extracted(
             if existing_row is not None:
                 if (
                     existing_row.status == "resolved"
-                    and existing_row.source_ts is not None
-                    and interaction_ts > _as_utc(existing_row.source_ts)
+                    and existing_row.updated_at is not None
+                    and interaction_ts > _as_utc(existing_row.updated_at)
                 ):
                     result = connection.execute(
                         update(table)
@@ -282,7 +283,7 @@ def _apply_extracted(
                         table.c.id.in_(to_resolve),
                         table.c.status == "open",
                     )
-                    .values(status="resolved", updated_at=now)
+                    .values(status="resolved", updated_at=interaction_ts)
                 )
                 summary.signals_resolved += result.rowcount or 0
 
