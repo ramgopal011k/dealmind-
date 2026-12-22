@@ -5,6 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, field_serializer
 
+from .contact import DealContact
 from .deal import Deal
 from .interaction import Interaction
 from .signal import SignalSeverity, SignalStatus
@@ -19,6 +20,8 @@ class Signal(BaseModel):
     status: SignalStatus = "open"
     quote: str | None = None
     source_interaction_id: str | None = None
+    contact_id: UUID | None = None
+    contact_name: str | None = None
     owner_id: UUID | None = None
     owner_name: str | None = None
     due_date: date | None = None
@@ -42,6 +45,8 @@ class DealDetail(DealSummary):
     concerns: list[Signal]
     objections: list[Signal]
     risks: list[Signal]
+    contacts: list[DealContact] = []
+    unrecognized_speakers: list[str] = []
 
 
 class RecentInteraction(Interaction):

@@ -21,6 +21,8 @@ class InteractionReference(BaseModel):
     quote: str
     date: datetime
     type: str
+    contact_id: UUID | None = None
+    contact_name: str | None = None
 
 
 class BriefingFinding(BaseModel):

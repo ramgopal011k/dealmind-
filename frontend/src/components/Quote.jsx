@@ -194,6 +194,7 @@ export function Quote({
   quote,
   interactionId,
   interaction,
+  contactName,
   type,
   date,
   onClick,
@@ -205,7 +206,10 @@ export function Quote({
 
   const resolvedType = interaction?.type || type || 'note'
   const resolvedDate = interaction?.date || date || null
-  const metaParts = [interactionLabel(resolvedType)]
+  const speaker = String(contactName ?? '').trim()
+  const metaParts = []
+  if (speaker) metaParts.push(speaker)
+  metaParts.push(interactionLabel(resolvedType))
   if (resolvedDate) metaParts.push(formatDateShort(resolvedDate))
   const metaLabel = metaParts.filter(Boolean).join(' · ')
   const clickable = Boolean(interaction || onClick)

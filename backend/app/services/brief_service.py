@@ -319,6 +319,24 @@ def build_deterministic_brief(
         )
         return quote
 
+    open_objections = sorted(
+        (o for o in objections if o.status == "open"),
+        key=lambda o: (o.severity != "high", _ensure_utc(o.created_at)),
+    )
+    unresolved_objections: list[BriefingFinding] = []
+    for objection in open_objections[:MAX_BRIEF_ITEMS]:
+        source = by_id.get(objection.source_interaction_id)
+        if source is None:
+            continue
+        quote = record_ref(source, objection.quote)
+        if quote:
+            unresolved_objections.append(
+                BriefingFinding(
+                    label=quote,
+                    source_interaction_ids=[str(source.id)],
+                )
+            )
+
     # Prefer open concerns first; omit dismissed ones.
     visible_concerns = sorted(
         (c for c in concerns if c.status != "dismissed"),
@@ -332,24 +350,6 @@ def build_deterministic_brief(
         quote = record_ref(source, concern.quote)
         if quote:
             previous_concerns.append(
-                BriefingFinding(
-                    label=quote,
-                    source_interaction_ids=[str(source.id)],
-                )
-            )
-
-    open_objections = sorted(
-        (o for o in objections if o.status == "open"),
-        key=lambda o: (o.severity != "high", _ensure_utc(o.created_at)),
-    )
-    unresolved_objections: list[BriefingFinding] = []
-    for objection in open_objections[:MAX_BRIEF_ITEMS]:
-        source = by_id.get(objection.source_interaction_id)
-        if source is None:
-            continue
-        quote = record_ref(source, objection.quote)
-        if quote:
-            unresolved_objections.append(
                 BriefingFinding(
                     label=quote,
                     source_interaction_ids=[str(source.id)],

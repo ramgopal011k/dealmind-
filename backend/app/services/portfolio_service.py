@@ -5,6 +5,7 @@ from typing import Literal
 from uuid import UUID
 
 from ..database import DealInteractionStats, WorkspaceDatabase
+from ..schemas.contact import DealContact
 from ..schemas.deal import Deal
 from ..schemas.interaction import Interaction
 from ..schemas.portfolio import (
@@ -12,6 +13,7 @@ from ..schemas.portfolio import (
     PipelineStage, PortfolioSignal, Signal,
 )
 from ..schemas.signal import ConcernRecord, ObjectionRecord
+from .contact_service import attribute_quote_speaker, find_unrecognized_speakers
 from .signal_service import NEGATION, NEGATIVE, POSTPONEMENT
 
 
@@ -133,6 +135,35 @@ def _summarize_deal(
     return summary, risks
 
 
+def _attribute_signals(
+    signals: list[Signal],
+    interactions_by_id: dict[str, Interaction],
+    contacts: list[DealContact],
+) -> list[Signal]:
+    if not contacts:
+        return signals
+    attributed: list[Signal] = []
+    for signal in signals:
+        source_id = signal.source_interaction_id or (
+            signal.source_interaction_ids[0] if signal.source_interaction_ids else None
+        )
+        interaction = interactions_by_id.get(source_id) if source_id else None
+        speaker = (
+            attribute_quote_speaker(interaction.content, signal.quote, contacts)
+            if interaction is not None and signal.quote
+            else None
+        )
+        if speaker is not None:
+            attributed.append(
+                signal.model_copy(
+                    update={"contact_id": speaker.contact_id, "contact_name": speaker.contact_name}
+                )
+            )
+        else:
+            attributed.append(signal)
+    return attributed
+
+
 def assess_deal(
     deal: Deal,
     history: list[Interaction],
@@ -140,6 +171,7 @@ def assess_deal(
     *,
     concerns: list[ConcernRecord],
     objections: list[ObjectionRecord],
+    contacts: list[DealContact] | None = None,
 ) -> DealDetail:
     history = sorted(history, key=lambda record: (record.timestamp, record.id))
     last = history[-1] if history else None
@@ -148,8 +180,14 @@ def assess_deal(
         if last is not None
         else None
     )
-    concern_signals = [_signal_from_record(record) for record in concerns]
-    objection_signals = [_signal_from_record(record) for record in objections]
+    linked_contacts = list(contacts or [])
+    interactions_by_id = {str(record.id): record for record in history}
+    concern_signals = _attribute_signals(
+        [_signal_from_record(record) for record in concerns], interactions_by_id, linked_contacts
+    )
+    objection_signals = _attribute_signals(
+        [_signal_from_record(record) for record in objections], interactions_by_id, linked_contacts
+    )
     open_concerns = [item for item in concern_signals if item.status == "open"]
     open_objections = [item for item in objection_signals if item.status == "open"]
     extra_risks = _interaction_risks(history, now)
@@ -168,6 +206,8 @@ def assess_deal(
         concerns=concern_signals,
         objections=objection_signals,
         risks=risks,
+        contacts=linked_contacts,
+        unrecognized_speakers=find_unrecognized_speakers(history, linked_contacts),
     )
 
 
@@ -180,6 +220,7 @@ def get_deal_detail(
         now or datetime.now(UTC),
         concerns=database.list_concerns(deal.id),
         objections=database.list_objections(deal.id),
+        contacts=database.list_deal_contacts(deal.id),
     )
 
 

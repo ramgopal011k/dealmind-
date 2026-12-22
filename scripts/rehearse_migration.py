@@ -35,7 +35,7 @@ from backend.app.database import Database
 
 
 TRACKED_TABLES = ("workspaces", "profiles", "deals", "interactions", "memory_banks")
-NEW_TABLES = ("concerns", "objections", "briefs", "ai_usage", "deal_events")
+NEW_TABLES = ("concerns", "objections", "briefs", "ai_usage", "deal_events", "contacts", "deal_contacts")
 SIGNAL_TABLES = ("concerns", "objections")
 VALID_ROLES = ("owner", "manager", "rep")
 DEFAULT_MAX_BACKUP_AGE_HOURS = 24.0

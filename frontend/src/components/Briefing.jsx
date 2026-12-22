@@ -355,6 +355,7 @@ export default function BriefingPanel({
                           quote={ref.quote}
                           interactionId={ref.interactionId}
                           interaction={source}
+                          contactName={ref.contactName}
                           type={ref.type}
                           date={ref.date}
                           onClick={onCite}

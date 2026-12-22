@@ -193,12 +193,17 @@ def test_sqlite_rehearsal_clones_and_upgrades_copy_leaving_source_untouched(tmp_
     src_version, src_roles, src_tables, _ = _sqlite_state(source)
     assert src_version == "0002_workspaces"
     assert src_roles == ["member"]
-    assert not ({"concerns", "objections", "briefs", "ai_usage", "deal_events"} & src_tables)
+    assert not (
+        {"concerns", "objections", "briefs", "ai_usage", "deal_events", "contacts", "deal_contacts"}
+        & src_tables
+    )
 
     copy_version, copy_roles, copy_tables, copy_fks = _sqlite_state(copy)
     assert copy_version == report["alembic_head"]["expected"]
     assert copy_roles == ["rep"]
-    assert {"concerns", "objections", "briefs", "ai_usage", "deal_events"} <= copy_tables
+    assert {
+        "concerns", "objections", "briefs", "ai_usage", "deal_events", "contacts", "deal_contacts"
+    } <= copy_tables
     assert copy_fks == []
 
 
@@ -458,7 +463,7 @@ class _FakePgConnection:
 
 
 def test_check_postgres_rls_and_grants_passes_and_catches_gaps():
-    tables = ("concerns", "objections", "briefs", "ai_usage", "deal_events")
+    tables = ("concerns", "objections", "briefs", "ai_usage", "deal_events", "contacts", "deal_contacts")
     healthy = _FakePgConnection(
         rls_map={t: True for t in tables},
         policy_map={t: 1 for t in tables},
@@ -466,16 +471,36 @@ def test_check_postgres_rls_and_grants_passes_and_catches_gaps():
     )
     ok_check = check_postgres_rls_and_grants(healthy, "dealmind")
     assert ok_check["status"] == "passed"
+    assert "contacts" in ok_check["detail"]
+    assert "deal_contacts" in ok_check["detail"]
 
     broken = _FakePgConnection(
-        rls_map={"concerns": True, "objections": True, "briefs": False, "ai_usage": True, "deal_events": True},
-        policy_map={"concerns": 0, "objections": 1, "briefs": 1, "ai_usage": 1, "deal_events": 1},
+        rls_map={
+            "concerns": True,
+            "objections": True,
+            "briefs": False,
+            "ai_usage": True,
+            "deal_events": True,
+            "contacts": False,
+            "deal_contacts": True,
+        },
+        policy_map={
+            "concerns": 0,
+            "objections": 1,
+            "briefs": 1,
+            "ai_usage": 1,
+            "deal_events": 1,
+            "contacts": 1,
+            "deal_contacts": 0,
+        },
         grants_map={
             "concerns": [],
             "objections": [],
             "briefs": [],
             "ai_usage": [("authenticated", "SELECT")],
             "deal_events": [],
+            "contacts": [],
+            "deal_contacts": [("anon", "SELECT")],
         },
     )
     bad_check = check_postgres_rls_and_grants(broken, "dealmind")
@@ -483,6 +508,9 @@ def test_check_postgres_rls_and_grants_passes_and_catches_gaps():
     assert "briefs: RLS is disabled" in bad_check["detail"]
     assert "concerns: no RLS policy found" in bad_check["detail"]
     assert "ai_usage: direct grants remain (authenticated:SELECT)" in bad_check["detail"]
+    assert "contacts: RLS is disabled" in bad_check["detail"]
+    assert "deal_contacts: no RLS policy found" in bad_check["detail"]
+    assert "deal_contacts: direct grants remain (anon:SELECT)" in bad_check["detail"]
 
 
 def test_sqlite_refuses_relative_and_symlink_alias_to_source(tmp_path, capsys):
@@ -773,7 +801,7 @@ def test_postgres_rehearsal_runs_backfill_and_records_report(monkeypatch):
         lambda _e, _s, before, head: (
             [{"name": "alembic_head", "status": "passed", "detail": "ok"}],
             dict(before),
-            {"concerns": 1, "objections": 1, "briefs": 0, "ai_usage": 0, "deal_events": 0},
+            {"concerns": 1, "objections": 1, "briefs": 0, "ai_usage": 0, "deal_events": 0, "contacts": 0, "deal_contacts": 0},
             head,
         ),
     )

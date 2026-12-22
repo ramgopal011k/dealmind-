@@ -10,7 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from .auth import AccountDependency, TokenVerifier
 from .config import Settings
 from .database import Database
-from .routes import ai, dashboard, deals, interactions
+from .routes import ai, contacts, dashboard, deals, interactions
 from .schemas.account import Account, WorkspaceTimezoneUpdate
 from .services.llm_service import AIRateLimited, AIUnavailable, InvalidAIResponse, LLMService
 from .services.memory_service import MemoryService
@@ -53,6 +53,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=["Authorization", "Content-Type"],
     )
     api.include_router(deals.router, prefix="/api")
+    api.include_router(contacts.router, prefix="/api")
     api.include_router(interactions.router, prefix="/api")
     api.include_router(ai.router, prefix="/api")
     api.include_router(dashboard.router, prefix="/api")

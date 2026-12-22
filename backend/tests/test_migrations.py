@@ -217,3 +217,122 @@ def test_wave1_migration_enables_rls_on_postgres_schema():
         assert f"REVOKE ALL ON TABLE dealmind_accounts.{table} FROM PUBLIC, anon, authenticated" in joined
         assert f"CREATE POLICY workspace_member ON dealmind_accounts.{table}" in joined
         assert f"profile.workspace_id = {table}.workspace_id" in joined
+
+
+def test_wave2_contacts_migration_creates_tables_constraints_and_downgrades(empty_settings):
+    migrate(empty_settings, "0003_signals_briefs_usage")
+    migrate(empty_settings)
+    # Re-running upgrade at head is a no-op.
+    migrate(empty_settings)
+
+    database = Database(empty_settings)
+    ws_a = uuid4()
+    ws_b = uuid4()
+    deal_a = uuid4()
+    contact_a = uuid4()
+    contact_b = uuid4()
+    now = datetime.now(UTC)
+    try:
+        with database.engine.connect() as connection:
+            inspector = inspect(connection)
+            assert inspector.has_table("contacts")
+            assert inspector.has_table("deal_contacts")
+
+            contact_cols = {col["name"] for col in inspector.get_columns("contacts")}
+            assert {
+                "id", "workspace_id", "name", "normalized_name", "email",
+                "company_name", "normalized_company", "title", "phone",
+                "created_at", "updated_at",
+            } <= contact_cols
+
+            dc_cols = {col["name"] for col in inspector.get_columns("deal_contacts")}
+            assert {"workspace_id", "deal_id", "contact_id", "role", "created_at"} <= dc_cols
+
+        with database.engine.begin() as connection:
+            connection.execute(database.workspaces.insert().values([
+                {"id": ws_a, "name": "Workspace A", "created_at": now},
+                {"id": ws_b, "name": "Workspace B", "created_at": now},
+            ]))
+            connection.execute(database.deals.insert().values(
+                id=deal_a, workspace_id=ws_a, company_name="Acme",
+                deal_value=10000, stage="Discovery", status="On Track",
+                created_at=now, updated_at=now,
+            ))
+            connection.execute(database.contacts.insert().values([
+                {
+                    "id": contact_a, "workspace_id": ws_a, "name": "Priya Sharma",
+                    "normalized_name": "priya sharma", "email": "priya@acme.example",
+                    "company_name": "Acme", "normalized_company": "acme",
+                    "title": "VP Security", "phone": None, "created_at": now, "updated_at": now,
+                },
+                {
+                    # Same email in another workspace is allowed.
+                    "id": contact_b, "workspace_id": ws_b, "name": "Priya Sharma",
+                    "normalized_name": "priya sharma", "email": "priya@acme.example",
+                    "company_name": "Acme", "normalized_company": "acme",
+                    "title": None, "phone": None, "created_at": now, "updated_at": now,
+                },
+                {
+                    # Multiple NULL emails in the same workspace are allowed.
+                    "id": uuid4(), "workspace_id": ws_a, "name": "Arjun Mehta",
+                    "normalized_name": "arjun mehta", "email": None,
+                    "company_name": "Acme", "normalized_company": "acme",
+                    "title": None, "phone": None, "created_at": now, "updated_at": now,
+                },
+                {
+                    "id": uuid4(), "workspace_id": ws_a, "name": "Rhea Nair",
+                    "normalized_name": "rhea nair", "email": None,
+                    "company_name": "Acme", "normalized_company": "acme",
+                    "title": None, "phone": None, "created_at": now, "updated_at": now,
+                },
+            ]))
+            connection.execute(database.deal_contacts.insert().values(
+                workspace_id=ws_a, deal_id=deal_a, contact_id=contact_a,
+                role="Security Lead", created_at=now,
+            ))
+
+        # Duplicate email within the same workspace is rejected.
+        with pytest.raises(IntegrityError), database.engine.begin() as connection:
+            connection.execute(database.contacts.insert().values(
+                id=uuid4(), workspace_id=ws_a, name="Duplicate Priya",
+                normalized_name="duplicate priya", email="priya@acme.example",
+                company_name="Acme", normalized_company="acme",
+                title=None, phone=None, created_at=now, updated_at=now,
+            ))
+
+        # Cross-workspace contact link on deal_contacts is rejected by composite FK.
+        with pytest.raises(IntegrityError), database.engine.begin() as connection:
+            connection.execute(database.deal_contacts.insert().values(
+                workspace_id=ws_a, deal_id=deal_a, contact_id=contact_b,
+                role=None, created_at=now,
+            ))
+    finally:
+        database.engine.dispose()
+
+
+def test_wave2_contacts_migration_enables_rls_on_postgres_schema():
+    from importlib.util import module_from_spec, spec_from_file_location
+    from pathlib import Path
+
+    migration_path = (
+        Path(__file__).resolve().parent.parent
+        / "migrations" / "versions" / "0004_contacts.py"
+    )
+    spec = spec_from_file_location("migration_0004", migration_path)
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    statements = []
+    original_execute = module.op.execute
+    module.op.execute = lambda sql: statements.append(sql)
+    try:
+        module._enable_rls("dealmind_accounts")
+    finally:
+        module.op.execute = original_execute
+
+    joined = "\n".join(statements)
+    for table in ("contacts", "deal_contacts"):
+        assert f"ALTER TABLE dealmind_accounts.{table} ENABLE ROW LEVEL SECURITY" in joined
+        assert f"REVOKE ALL ON TABLE dealmind_accounts.{table} FROM PUBLIC, anon, authenticated" in joined
+        assert f"CREATE POLICY workspace_member ON dealmind_accounts.{table}" in joined
+        assert f"profile.workspace_id = {table}.workspace_id" in joined

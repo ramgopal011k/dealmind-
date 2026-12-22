@@ -554,6 +554,37 @@ export const samplePortfolio = () => ({
       sourceInteractionIds: ['INT-2042'],
     },
   ],
+  contacts: [
+    {
+      id: 'con-person-priya',
+      name: 'Priya Nair',
+      email: 'priya.nair@acmetech.in',
+      companyName: 'Acme Technologies',
+      title: 'VP Engineering',
+      phone: null,
+    },
+    {
+      id: 'con-person-sandeep',
+      name: 'Sandeep Rao',
+      email: 'sandeep.rao@acmetech.in',
+      companyName: 'Acme Technologies',
+      title: 'Security Lead',
+      phone: null,
+    },
+    {
+      id: 'con-person-nikhil',
+      name: 'Nikhil Shetty',
+      email: 'nikhil.shetty@acmetech.in',
+      companyName: 'Acme Technologies',
+      title: 'Procurement Lead',
+      phone: null,
+    },
+  ],
+  dealContacts: [
+    { dealId: 'deal-acme', contactId: 'con-person-priya', role: 'Champion' },
+    { dealId: 'deal-acme', contactId: 'con-person-sandeep', role: 'Security Gate' },
+    { dealId: 'deal-acme', contactId: 'con-person-nikhil', role: 'Procurement' },
+  ],
 })
 
 /* ------------------------------------------------------------------ store */
@@ -567,6 +598,8 @@ function load() {
     if (raw) {
       cache = JSON.parse(raw)
       cache.briefs ??= {}
+      cache.contacts ??= samplePortfolio().contacts
+      cache.dealContacts ??= samplePortfolio().dealContacts
       return cache
     }
   } catch {
@@ -575,6 +608,40 @@ function load() {
   cache = { ...samplePortfolio(), briefs: {} }
   save(cache)
   return cache
+}
+
+const normDemoText = (v) => String(v ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
+const normDemoEmail = (v) => {
+  const s = String(v ?? '').trim().toLowerCase()
+  return s || null
+}
+
+function getLinkedDemoContacts(dealId, db) {
+  return (db.dealContacts ?? [])
+    .filter((dc) => dc.dealId === dealId)
+    .map((dc) => {
+      const contact = (db.contacts ?? []).find((c) => c.id === dc.contactId)
+      return contact ? { ...contact, role: dc.role ?? null } : null
+    })
+    .filter(Boolean)
+}
+
+const GENERIC_DEMO_SPEAKER = /^(speaker\s*\d*|participant\s*\d*|host|me|you|i|we|customer|prospect|client|unknown|rep|sales|agent|note|email|call|meeting)$/i
+
+function demoUnrecognizedSpeakers(interactions, linkedContacts) {
+  const seen = new Map()
+  for (const interaction of interactions) {
+    for (const line of String(interaction.content ?? '').split('\n')) {
+      const match = line.match(/^\s*([A-Za-z][A-Za-z .'-]{0,48}?)\s*:/)
+      if (!match) continue
+      const label = match[1].trim().replace(/\s+/g, ' ')
+      if (!label || GENERIC_DEMO_SPEAKER.test(label) || label.split(' ').length > 4) continue
+      const norm = normDemoText(label)
+      const isLinked = linkedContacts.some((c) => normDemoText(c.name) === norm)
+      if (!isLinked && !seen.has(norm)) seen.set(norm, label)
+    }
+  }
+  return [...seen.values()]
 }
 
 function save(next) {
@@ -671,11 +738,15 @@ export const demo = {
       err.status = 404
       throw err
     }
+    const interactions = db.interactions.filter((i) => i.dealId === id).sort(byDateDesc)
+    const contacts = getLinkedDemoContacts(id, db)
     return {
       ...dealWithMeta(deal, db),
-      interactions: db.interactions.filter((i) => i.dealId === id).sort(byDateDesc),
+      interactions,
       concerns: db.concerns.filter((c) => c.dealId === id),
       objections: db.objections.filter((o) => o.dealId === id),
+      contacts,
+      unrecognizedSpeakers: demoUnrecognizedSpeakers(interactions, contacts),
     }
   },
 
@@ -909,6 +980,147 @@ export const demo = {
       interactions,
       memorySync,
     }
+  },
+
+  async listContacts({ search = '' } = {}) {
+    await delay(100)
+    const db = load()
+    const q = normDemoText(search)
+    return (db.contacts ?? [])
+      .filter((c) => !q || normDemoText(c.name).includes(q) || normDemoText(c.email).includes(q))
+      .map((c) => ({ ...c }))
+  },
+
+  async createContact(body) {
+    await delay(160)
+    const db = load()
+    db.contacts ??= []
+    const email = normDemoEmail(body.email)
+    const normName = normDemoText(body.name)
+    const normComp = normDemoText(body.company_name ?? body.companyName)
+    let existing = null
+    if (email) {
+      existing = db.contacts.find((c) => normDemoEmail(c.email) === email)
+    } else if (normName && normComp) {
+      existing = db.contacts.find(
+        (c) => normDemoText(c.name) === normName && normDemoText(c.companyName) === normComp,
+      )
+    }
+    if (existing) return { ...existing }
+    const created = {
+      id: uid('con-person'),
+      name: String(body.name).trim(),
+      email,
+      companyName: body.company_name ?? body.companyName ?? null,
+      title: body.title ?? null,
+      phone: body.phone ?? null,
+    }
+    db.contacts.push(created)
+    save(db)
+    return { ...created }
+  },
+
+  async updateContact(contactId, body) {
+    await delay(160)
+    const db = load()
+    const contact = (db.contacts ?? []).find((c) => c.id === contactId)
+    if (!contact) {
+      const err = new Error('Contact not found')
+      err.status = 404
+      throw err
+    }
+    if (body.name !== undefined) contact.name = String(body.name).trim()
+    if (body.email !== undefined) {
+      const nextEmail = normDemoEmail(body.email)
+      if (
+        nextEmail &&
+        (db.contacts ?? []).some((c) => c.id !== contactId && normDemoEmail(c.email) === nextEmail)
+      ) {
+        const err = new Error('Another contact in this workspace already uses this email')
+        err.status = 409
+        throw err
+      }
+      contact.email = nextEmail
+    }
+    if (body.company_name !== undefined || body.companyName !== undefined) {
+      contact.companyName = body.company_name ?? body.companyName ?? null
+    }
+    if (body.title !== undefined) contact.title = body.title ?? null
+    if (body.phone !== undefined) contact.phone = body.phone ?? null
+    save(db)
+    return { ...contact }
+  },
+
+  async listDealContacts(dealId) {
+    await delay(100)
+    return getLinkedDemoContacts(dealId, load())
+  },
+
+  async linkDealContact(dealId, body) {
+    await delay(160)
+    const db = load()
+    const deal = db.deals.find((d) => d.id === dealId)
+    if (!deal) {
+      const err = new Error('Deal not found')
+      err.status = 404
+      throw err
+    }
+    db.contacts ??= []
+    db.dealContacts ??= []
+    let contact = null
+    if (body.contact_id) {
+      contact = db.contacts.find((c) => c.id === body.contact_id)
+      if (!contact) {
+        const err = new Error('Contact not found')
+        err.status = 404
+        throw err
+      }
+    } else {
+      const email = normDemoEmail(body.email)
+      const companyName = body.company_name ?? body.companyName ?? deal.company
+      const normName = normDemoText(body.name)
+      const normComp = normDemoText(companyName)
+      if (email) {
+        contact = db.contacts.find((c) => normDemoEmail(c.email) === email)
+      } else if (normName && normComp) {
+        contact = db.contacts.find(
+          (c) => normDemoText(c.name) === normName && normDemoText(c.companyName) === normComp,
+        )
+      }
+      if (!contact) {
+        contact = {
+          id: uid('con-person'),
+          name: String(body.name).trim(),
+          email,
+          companyName,
+          title: body.title ?? null,
+          phone: body.phone ?? null,
+        }
+        db.contacts.push(contact)
+      }
+    }
+    const existingLink = db.dealContacts.find(
+      (dc) => dc.dealId === dealId && dc.contactId === contact.id,
+    )
+    if (existingLink) {
+      if (body.role !== undefined) existingLink.role = body.role ?? null
+    } else {
+      db.dealContacts.push({ dealId, contactId: contact.id, role: body.role ?? null })
+    }
+    save(db)
+    const role = db.dealContacts.find(
+      (dc) => dc.dealId === dealId && dc.contactId === contact.id,
+    )?.role ?? null
+    return { ...contact, role }
+  },
+
+  async unlinkDealContact(dealId, contactId) {
+    await delay(140)
+    const db = load()
+    db.dealContacts = (db.dealContacts ?? []).filter(
+      (dc) => !(dc.dealId === dealId && dc.contactId === contactId),
+    )
+    save(db)
   },
 }
 

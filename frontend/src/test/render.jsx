@@ -76,6 +76,12 @@ export function createTestWorkspace(overrides = {}) {
         confidence: 'high',
       }),
       getIntelligence: async () => ({ deals: [], concerns: [], objections: [], interactions: [], memorySync: null }),
+      getContacts: async () => [],
+      createContact: async (c) => ({ id: 'c-new', ...c }),
+      updateContact: async (id, c) => ({ id, ...c }),
+      getDealContacts: async () => [],
+      linkDealContact: async (_dealId, c) => ({ id: c.contact_id ?? 'c-new', ...c }),
+      unlinkDealContact: async () => {},
       ...apiOverrides,
     },
   }

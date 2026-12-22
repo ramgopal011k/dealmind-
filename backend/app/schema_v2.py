@@ -2,7 +2,8 @@
 
 from sqlalchemy import (
     JSON, Boolean, CheckConstraint, Column, Date, DateTime, ForeignKey, ForeignKeyConstraint,
-    Index, Integer, MetaData, Numeric, String, Table, Text, UniqueConstraint, Uuid, true,
+    Index, Integer, MetaData, Numeric, PrimaryKeyConstraint, String, Table, Text,
+    UniqueConstraint, Uuid, text, true,
 )
 
 
@@ -15,7 +16,7 @@ BRIEF_STATUS_CHECK = "status IN ('ready', 'updating', 'stale')"
 
 def workspace_schema(
     schema: str | None, *, suffix: str = "", auth_foreign_key: bool = False,
-    include_signals: bool = False,
+    include_signals: bool = False, include_contacts: bool = False,
 ) -> MetaData:
     metadata = MetaData(schema=schema)
     workspace_args = [
@@ -258,5 +259,52 @@ def workspace_schema(
                 name="ck_deal_events_field",
             ),
             Index("ix_deal_events_workspace_deal_created", "workspace_id", "deal_id", "created_at"),
+        )
+    if include_contacts:
+        contacts = Table(
+            "contacts", metadata,
+            Column("id", Uuid, primary_key=True),
+            Column("workspace_id", ForeignKey(workspaces.c.id), nullable=False),
+            Column("name", String(200), nullable=False),
+            Column("normalized_name", String(200), nullable=False),
+            Column("email", String(320)),
+            Column("company_name", String(200)),
+            Column("normalized_company", String(200)),
+            Column("title", String(200)),
+            Column("phone", String(80)),
+            Column("created_at", DateTime(timezone=True), nullable=False),
+            Column("updated_at", DateTime(timezone=True), nullable=False),
+            UniqueConstraint("id", "workspace_id", name="uq_contacts_id_workspace"),
+            Index("ix_contacts_workspace_id", "workspace_id"),
+            Index(
+                "ix_contacts_workspace_email",
+                "workspace_id", "email",
+                unique=True,
+                sqlite_where=text("email IS NOT NULL"),
+                postgresql_where=text("email IS NOT NULL"),
+            ),
+            Index(
+                "ix_contacts_workspace_name_company",
+                "workspace_id", "normalized_name", "normalized_company",
+            ),
+        )
+        Table(
+            "deal_contacts", metadata,
+            Column("workspace_id", ForeignKey(workspaces.c.id), nullable=False),
+            Column("deal_id", Uuid, nullable=False),
+            Column("contact_id", Uuid, nullable=False),
+            Column("role", String(120)),
+            Column("created_at", DateTime(timezone=True), nullable=False),
+            PrimaryKeyConstraint("workspace_id", "deal_id", "contact_id", name="pk_deal_contacts"),
+            ForeignKeyConstraint(
+                ("deal_id", "workspace_id"), (deals.c.id, deals.c.workspace_id),
+                name="fk_deal_contacts_deal_workspace",
+            ),
+            ForeignKeyConstraint(
+                ("contact_id", "workspace_id"), (contacts.c.id, contacts.c.workspace_id),
+                name="fk_deal_contacts_contact_workspace",
+            ),
+            Index("ix_deal_contacts_workspace_deal", "workspace_id", "deal_id"),
+            Index("ix_deal_contacts_workspace_contact", "workspace_id", "contact_id"),
         )
     return metadata

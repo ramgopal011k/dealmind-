@@ -269,6 +269,7 @@ export default function AskPanel({
                             quote={e.snippet}
                             interactionId={e.interactionId}
                             interaction={interactionMap.get(e.interactionId)}
+                            contactName={e.contactName}
                             type={e.type}
                             date={e.date}
                             onClick={onCite}
