@@ -1,6 +1,6 @@
 import logging
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import select, update
@@ -28,6 +28,7 @@ from .quota_service import AIQuotaExceeded, QuotaBucket, QuotaLimits, consume_qu
 logger = logging.getLogger(__name__)
 MAX_BRIEF_ITEMS = 3
 MAX_EXCERPT_LEN = 240
+UPDATING_TIMEOUT = timedelta(seconds=120)
 SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
 
 
@@ -174,6 +175,62 @@ def mark_brief_updating(database: WorkspaceDatabase, deal_id: UUID) -> bool:
                 table.c.deal_id == deal_id,
             )
             .values(status="updating", updated_at=datetime.now(UTC))
+        )
+    return bool(result.rowcount)
+
+
+def is_brief_updating_expired(
+    database: WorkspaceDatabase,
+    deal_id: UUID,
+    *,
+    timeout: timedelta = UPDATING_TIMEOUT,
+    now: datetime | None = None,
+) -> bool:
+    current_time = _ensure_utc(now or datetime.now(UTC))
+    cutoff = current_time - timeout
+    table = database.briefs
+    with database.engine.connect() as connection:
+        row = connection.execute(
+            select(table.c.status, table.c.updated_at).where(
+                table.c.workspace_id == database.workspace_id,
+                table.c.deal_id == deal_id,
+            )
+        ).mappings().one_or_none()
+    if row is None or row["status"] != "updating":
+        return False
+    return _ensure_utc(row["updated_at"]) <= cutoff
+
+
+def reclaim_updating_brief(
+    database: WorkspaceDatabase,
+    deal_id: UUID,
+    *,
+    timeout: timedelta = UPDATING_TIMEOUT,
+    now: datetime | None = None,
+) -> bool:
+    current_time = _ensure_utc(now or datetime.now(UTC))
+    cutoff = current_time - timeout
+    table = database.briefs
+    with database.engine.begin() as connection:
+        row = connection.execute(
+            select(table.c.status, table.c.updated_at).where(
+                table.c.workspace_id == database.workspace_id,
+                table.c.deal_id == deal_id,
+            )
+        ).mappings().one_or_none()
+        if row is None or row["status"] != "updating":
+            return False
+        if _ensure_utc(row["updated_at"]) > cutoff:
+            return False
+        result = connection.execute(
+            update(table)
+            .where(
+                table.c.workspace_id == database.workspace_id,
+                table.c.deal_id == deal_id,
+                table.c.status == "updating",
+                table.c.updated_at == row["updated_at"],
+            )
+            .values(status="updating", updated_at=current_time)
         )
     return bool(result.rowcount)
 
