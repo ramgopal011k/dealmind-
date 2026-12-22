@@ -138,6 +138,31 @@ describe('DealDetail editing and signal resolution', () => {
     expect(screen.queryByRole('dialog', { name: /edit deal/i })).not.toBeInTheDocument()
   })
 
+  it('focuses the company field when opening the Edit deal dialog', async () => {
+    const user = userEvent.setup()
+    const workspace = createTestWorkspace({
+      api: {
+        getDeal: async () => INITIAL_DEAL,
+      },
+    })
+
+    renderWithProviders(null, {
+      route: '/deals/deal-1',
+      workspace,
+      routes: <Route path="/deals/:id" element={<DealDetail />} />,
+    })
+
+    expect(await screen.findByRole('heading', { name: 'Acme Technologies' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /edit deal/i }))
+    const dialog = screen.getByRole('dialog', { name: /edit deal/i })
+    const companyInput = within(dialog).getByLabelText(/company/i)
+
+    await waitFor(() => {
+      expect(companyInput).toHaveFocus()
+    })
+  })
+
   it('resolves, dismisses, and reopens concerns and objections via API', async () => {
     const user = userEvent.setup()
     const updateConcern = vi.fn(async (_dealId, concernId, payload) => ({
