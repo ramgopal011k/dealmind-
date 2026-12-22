@@ -71,15 +71,20 @@ EOM_RE = re.compile(r"\b(?:end of (?:the )?month|eom)\b", re.I)
 # Commitment patterns (intentionally conservative; implied promises go to eval fixture).
 _ACTION_VERBS = (
     r"send|share|deliver|provide|forward|email|follow[\s-]+up|schedule|book|set up|"
-    r"review|sign|approve|confirm|complete|prepare|draft|return|submit|upload|walk through"
+    r"review|sign|approve|confirm|complete|prepare|draft|return|submit|upload|walk through|get\s+you"
 )
+_COMMIT_ADVERB = r"(?:\s+(?:definitely|gladly|promptly|also|quickly|happily|certainly))?"
 OURS_COMMITMENT = re.compile(
-    rf"\b(?:i|we)(?:\s+will|'ll|’ll|\s+am going to|\s+are going to)\s+(?:{_ACTION_VERBS})\b",
+    rf"\b(?:(?:i|we)(?:\s+will|'ll|’ll|\s+am going to|\s+are going to){_COMMIT_ADVERB}|let\s+(?:me|us))\s+(?:{_ACTION_VERBS})\b",
     re.I,
 )
+_THEIRS_ACTOR = (
+    r"(?:they|customer|prospect|client|buyer|team|legal|security|procurement|finance|"
+    r"the\s+(?:CFO|CTO|CEO|COO|CISO|VP|SVP|EVP|director|manager|customer|client|buyer|team|legal|security|procurement|finance)|"
+    r"[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)"
+)
 THEIRS_COMMITMENT = re.compile(
-    rf"\b(?:they|customer|prospect|client|buyer|team|legal|security|procurement|finance|it|"
-    rf"[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)(?:\s+will|'ll|’ll|\s+agreed to|\s+promised to)\s+(?:{_ACTION_VERBS})\b",
+    rf"\b{_THEIRS_ACTOR}(?:\s+will|'ll|’ll|\s+agreed to|\s+promised to){_COMMIT_ADVERB}\s+(?:{_ACTION_VERBS})\b",
 )
 
 

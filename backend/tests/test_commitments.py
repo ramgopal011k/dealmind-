@@ -99,6 +99,44 @@ def test_eval_fixture_implied_promises_documented():
     assert len(missed) == len(IMPLIED_PROMISE_EVAL_FIXTURE)
 
 
+def test_commitment_extraction_expanded_phrases_and_negation():
+    now = datetime(2026, 5, 11, 10, 0, tzinfo=UTC)
+
+    def extract(content: str):
+        interaction = Interaction(
+            id=UUID(int=777),
+            deal_id=UUID(int=666),
+            interaction_type="call",
+            title="Call",
+            content=content,
+            timestamp=now,
+            created_at=now,
+            memory_sync_status="not_configured",
+        )
+        return extract_interaction_commitments(interaction, workspace_timezone="UTC")
+
+    # Must detect as ours
+    for phrase in (
+        "we'll get you the revised pricing sheet by 2026-05-15.",
+        "let me send the SOC 2 report today.",
+        "we will definitely send the contract tomorrow.",
+    ):
+        found = extract(phrase)
+        assert len(found) == 1, f"Expected 1 commitment for: {phrase}, got {found}"
+        assert found[0].direction == "ours", f"Expected 'ours' for: {phrase}"
+
+    # Must detect as theirs
+    cfo = extract("the CFO will approve the budget by 2026-05-20.")
+    assert len(cfo) == 1, f"Expected 1 commitment for CFO phrase, got {cfo}"
+    assert cfo[0].direction == "theirs"
+
+    # Must NOT count as theirs (or at all)
+    assert extract("it will confirm the webhook delivery.") == []
+
+    # Negation must stay ignored
+    assert extract("I will not send the pricing sheet until legal signs off.") == []
+
+
 # --- API extraction, PATCH, backfill preservation, overdue IST midnight ---
 
 
