@@ -19,7 +19,7 @@ import Login, { AuthFrame, ResetPassword } from './pages/Login'
 const demoWorkspace = {
   mode: 'demo',
   isDemo: true,
-  account: { workspace_name: 'Sample workspace', full_name: 'Demo User', email: '', role: 'Demo' },
+  account: { workspace_name: 'Sample workspace', workspace_timezone: 'Asia/Kolkata', full_name: 'Demo User', email: '', role: 'owner' },
   path: (suffix) => suffix === '/' ? '/demo' : `/demo${suffix}`,
   api: {
     getDashboard: demo.dashboard,
@@ -29,6 +29,8 @@ const demoWorkspace = {
     updateDeal: demo.updateDeal,
     updateConcern: demo.updateConcern,
     updateObjection: demo.updateObjection,
+    updateCommitment: demo.updateCommitment,
+    updateWorkspaceTimezone: demo.updateWorkspaceTimezone,
     addInteraction: demo.addInteraction,
     getBrief: demo.getBrief,
     generateBriefing: demo.briefing,
@@ -66,16 +68,27 @@ function PrivateWorkspace() {
   const location = useLocation()
   const userId = session?.user.id
   const profile = useAsync(() => userId ? getAccount(userId) : null, [userId])
+  const [timezoneOverride, setTimezoneOverride] = useState(null)
+  const effectiveTimezone =
+    timezoneOverride?.userId === userId ? timezoneOverride.timezone : null
   const workspace = useMemo(() => profile.data?.id === userId && profile.data ? {
     mode: 'live',
     isDemo: false,
-    account: profile.data,
+    account: effectiveTimezone
+      ? { ...profile.data, workspace_timezone: effectiveTimezone }
+      : profile.data,
     path: (suffix) => suffix,
     api: workspaceApi(userId),
     baseUrl: API_BASE,
-    retry: () => getAccount(userId),
+    retry: async () => {
+      const next = await getAccount(userId)
+      if (next?.workspace_timezone) {
+        setTimezoneOverride({ userId, timezone: next.workspace_timezone })
+      }
+      return next
+    },
     signOut,
-  } : null, [profile.data, userId])
+  } : null, [profile.data, userId, effectiveTimezone])
   const [signOutError, setSignOutError] = useState('')
 
   if (ready && !session) {

@@ -13,9 +13,11 @@ from ..schemas.ai import (
     BriefGenerationMode,
     BriefStatus,
     Briefing,
+    BriefingCommitment,
     BriefingFinding,
     InteractionReference,
 )
+from ..schemas.commitment import CommitmentRecord
 from ..schemas.deal import Deal
 from ..schemas.interaction import Interaction
 from ..schemas.signal import ConcernRecord, ObjectionRecord
@@ -274,12 +276,29 @@ def _topics_from_text(text: str) -> set[str]:
     return topics
 
 
+def _briefing_commitments(commitments: list[CommitmentRecord]) -> list[BriefingCommitment]:
+    return [
+        BriefingCommitment(
+            id=c.id,
+            direction=c.direction,
+            status=c.status,
+            label=c.label,
+            quote=c.quote,
+            due_date=c.due_date.isoformat() if c.due_date else None,
+            source_interaction_id=c.source_interaction_id,
+        )
+        for c in commitments
+        if c.status == "open"
+    ]
+
+
 def build_deterministic_brief(
     deal: Deal,
     history: list[Interaction],
     concerns: list[ConcernRecord],
     objections: list[ObjectionRecord],
     *,
+    commitments: list[CommitmentRecord] | None = None,
     risk_level: str | None = None,
     status: BriefStatus = "ready",
 ) -> Briefing:
@@ -405,6 +424,7 @@ def build_deterministic_brief(
         customer_overview=overview,
         previous_concerns=previous_concerns,
         unresolved_objections=unresolved_objections,
+        commitments=_briefing_commitments(commitments or []),
         recent_developments=recent_developments,
         suggested_questions=suggested_questions[:MAX_BRIEF_ITEMS],
         recommendations=recommendations[:MAX_BRIEF_ITEMS],
@@ -433,8 +453,14 @@ async def generate_and_save_brief(
     history = await run_in_threadpool(database.list_interactions, deal_id)
     concerns = await run_in_threadpool(database.list_concerns, deal_id)
     objections = await run_in_threadpool(database.list_objections, deal_id)
+    commitments = await run_in_threadpool(database.list_commitments, deal_id)
+    workspace_timezone = await run_in_threadpool(database.get_workspace_timezone)
     latest_id, count = interaction_cursor(history)
-    detail = assess_deal(deal, history, datetime.now(UTC), concerns=concerns, objections=objections)
+    detail = assess_deal(
+        deal, history, datetime.now(UTC),
+        concerns=concerns, objections=objections, commitments=commitments,
+        workspace_timezone=workspace_timezone,
+    )
     risk_level = detail.risk_level.lower()
 
     # Preserve existing readable content while marking the row as updating.
@@ -442,7 +468,7 @@ async def generate_and_save_brief(
 
     def persist_deterministic() -> Briefing:
         fallback = build_deterministic_brief(
-            deal, history, concerns, objections, risk_level=risk_level, status="ready"
+            deal, history, concerns, objections, commitments=commitments, risk_level=risk_level, status="ready"
         )
         return save_brief(
             database,
@@ -485,7 +511,7 @@ async def generate_and_save_brief(
         save_brief,
         database,
         deal_id,
-        generated,
+        generated.model_copy(update={"commitments": _briefing_commitments(commitments)}),
         source_latest_interaction_id=latest_id,
         source_interaction_count=count,
         generation_mode="ai",

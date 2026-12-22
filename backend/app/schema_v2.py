@@ -12,11 +12,14 @@ SIGNAL_SEVERITY_CHECK = "severity IN ('low', 'medium', 'high')"
 SIGNAL_STATUS_CHECK = "status IN ('open', 'resolved', 'dismissed')"
 BRIEF_MODE_CHECK = "generation_mode IN ('ai', 'deterministic')"
 BRIEF_STATUS_CHECK = "status IN ('ready', 'updating', 'stale')"
+COMMITMENT_DIRECTION_CHECK = "direction IN ('ours', 'theirs')"
+COMMITMENT_STATUS_CHECK = "status IN ('open', 'done', 'dismissed')"
 
 
 def workspace_schema(
     schema: str | None, *, suffix: str = "", auth_foreign_key: bool = False,
     include_signals: bool = False, include_contacts: bool = False,
+    include_commitments: bool = False,
 ) -> MetaData:
     metadata = MetaData(schema=schema)
     workspace_args = [
@@ -306,5 +309,51 @@ def workspace_schema(
             ),
             Index("ix_deal_contacts_workspace_deal", "workspace_id", "deal_id"),
             Index("ix_deal_contacts_workspace_contact", "workspace_id", "contact_id"),
+        )
+    if include_commitments:
+        if not include_signals or not include_contacts:
+            raise ValueError("include_commitments requires include_signals and include_contacts")
+        Table(
+            "commitments", metadata,
+            Column("id", Uuid, primary_key=True),
+            Column("workspace_id", ForeignKey(workspaces.c.id), nullable=False),
+            Column("deal_id", Uuid, nullable=False),
+            Column("direction", String(16), nullable=False),
+            Column("status", String(32), nullable=False, server_default="open"),
+            Column("label", String(200), nullable=False),
+            Column("detail", Text, nullable=False),
+            Column("quote", Text, nullable=False),
+            Column("source_interaction_id", Uuid, nullable=False),
+            Column("owner_id", Uuid),
+            Column("contact_id", Uuid),
+            Column("due_date", Date),
+            Column("fingerprint", String(128), nullable=False),
+            Column("created_at", DateTime(timezone=True), nullable=False),
+            Column("updated_at", DateTime(timezone=True), nullable=False),
+            UniqueConstraint(
+                "workspace_id", "deal_id", "fingerprint",
+                name="uq_commitments_workspace_deal_fingerprint",
+            ),
+            ForeignKeyConstraint(
+                ("deal_id", "workspace_id"), (deals.c.id, deals.c.workspace_id),
+                name="fk_commitments_deal_workspace",
+            ),
+            ForeignKeyConstraint(
+                ("source_interaction_id", "workspace_id", "deal_id"),
+                (interactions.c.id, interactions.c.workspace_id, interactions.c.deal_id),
+                name="fk_commitments_interaction_workspace_deal",
+            ),
+            ForeignKeyConstraint(
+                ("owner_id", "workspace_id"), (profiles.c.id, profiles.c.workspace_id),
+                name="fk_commitments_owner_workspace",
+            ),
+            ForeignKeyConstraint(
+                ("contact_id", "workspace_id"), (contacts.c.id, contacts.c.workspace_id),
+                name="fk_commitments_contact_workspace",
+            ),
+            CheckConstraint(COMMITMENT_DIRECTION_CHECK, name="ck_commitments_direction"),
+            CheckConstraint(COMMITMENT_STATUS_CHECK, name="ck_commitments_status"),
+            Index("ix_commitments_workspace_deal_status", "workspace_id", "deal_id", "status"),
+            Index("ix_commitments_workspace_status_due", "workspace_id", "status", "due_date"),
         )
     return metadata

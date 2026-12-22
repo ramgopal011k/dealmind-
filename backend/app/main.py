@@ -50,7 +50,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         CORSMiddleware,
         allow_origins=settings.allowed_origins,
         allow_methods=["GET", "POST", "PATCH", "DELETE"],
-        allow_headers=["Authorization", "Content-Type"],
+        allow_headers=["Authorization", "Content-Type", "X-Workspace-Timezone"],
     )
     api.include_router(deals.router, prefix="/api")
     api.include_router(contacts.router, prefix="/api")

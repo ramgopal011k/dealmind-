@@ -336,3 +336,31 @@ def test_wave2_contacts_migration_enables_rls_on_postgres_schema():
         assert f"REVOKE ALL ON TABLE dealmind_accounts.{table} FROM PUBLIC, anon, authenticated" in joined
         assert f"CREATE POLICY workspace_member ON dealmind_accounts.{table}" in joined
         assert f"profile.workspace_id = {table}.workspace_id" in joined
+
+
+def test_wave2_commitments_migration_enables_rls_on_postgres_schema():
+    from importlib.util import module_from_spec, spec_from_file_location
+    from pathlib import Path
+
+    migration_path = (
+        Path(__file__).resolve().parent.parent
+        / "migrations" / "versions" / "0005_commitments.py"
+    )
+    spec = spec_from_file_location("migration_0005", migration_path)
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    statements = []
+    original_execute = module.op.execute
+    module.op.execute = lambda sql: statements.append(sql)
+    try:
+        module._enable_rls("dealmind_accounts")
+    finally:
+        module.op.execute = original_execute
+
+    joined = "\n".join(statements)
+    assert "ALTER TABLE dealmind_accounts.commitments ENABLE ROW LEVEL SECURITY" in joined
+    assert "REVOKE ALL ON TABLE dealmind_accounts.commitments FROM PUBLIC, anon, authenticated" in joined
+    assert "CREATE POLICY workspace_member ON dealmind_accounts.commitments" in joined
+    assert "profile.workspace_id = commitments.workspace_id" in joined
+

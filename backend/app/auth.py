@@ -9,7 +9,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWKClient, decode, get_unverified_header
 from jwt.exceptions import InvalidTokenError, PyJWKClientConnectionError, PyJWTError
 
-from .schemas.account import Account
+from .schemas.account import Account, validate_iana_timezone
 
 
 ALGORITHMS = {"ES256", "RS256"}
@@ -98,7 +98,14 @@ def current_account(
             raise HTTPException(
                 status_code=403, detail="A valid email address is required to create a workspace"
             )
-        account = database.provision_account(user)
+        raw_tz = request.headers.get("X-Workspace-Timezone", "")
+        workspace_timezone = "UTC"
+        if raw_tz.strip():
+            try:
+                workspace_timezone = validate_iana_timezone(raw_tz)
+            except ValueError:
+                workspace_timezone = "UTC"
+        account = database.provision_account(user, timezone=workspace_timezone)
     if account is None:
         raise HTTPException(status_code=403, detail="Your workspace access is not active")
     return account

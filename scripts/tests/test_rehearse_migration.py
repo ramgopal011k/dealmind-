@@ -463,7 +463,7 @@ class _FakePgConnection:
 
 
 def test_check_postgres_rls_and_grants_passes_and_catches_gaps():
-    tables = ("concerns", "objections", "briefs", "ai_usage", "deal_events", "contacts", "deal_contacts")
+    tables = ("concerns", "objections", "briefs", "ai_usage", "deal_events", "contacts", "deal_contacts", "commitments")
     healthy = _FakePgConnection(
         rls_map={t: True for t in tables},
         policy_map={t: 1 for t in tables},
@@ -473,6 +473,7 @@ def test_check_postgres_rls_and_grants_passes_and_catches_gaps():
     assert ok_check["status"] == "passed"
     assert "contacts" in ok_check["detail"]
     assert "deal_contacts" in ok_check["detail"]
+    assert "commitments" in ok_check["detail"]
 
     broken = _FakePgConnection(
         rls_map={
@@ -483,6 +484,7 @@ def test_check_postgres_rls_and_grants_passes_and_catches_gaps():
             "deal_events": True,
             "contacts": False,
             "deal_contacts": True,
+            "commitments": True,
         },
         policy_map={
             "concerns": 0,
@@ -492,6 +494,7 @@ def test_check_postgres_rls_and_grants_passes_and_catches_gaps():
             "deal_events": 1,
             "contacts": 1,
             "deal_contacts": 0,
+            "commitments": 1,
         },
         grants_map={
             "concerns": [],
@@ -501,6 +504,7 @@ def test_check_postgres_rls_and_grants_passes_and_catches_gaps():
             "deal_events": [],
             "contacts": [],
             "deal_contacts": [("anon", "SELECT")],
+            "commitments": [],
         },
     )
     bad_check = check_postgres_rls_and_grants(broken, "dealmind")

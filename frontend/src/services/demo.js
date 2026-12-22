@@ -855,6 +855,35 @@ export const demo = {
     return { ...objection }
   },
 
+  async updateCommitment(dealId, commitmentId, body) {
+    await delay(150)
+    const db = load()
+    db.commitments ??= []
+    const commitment = db.commitments.find((c) => c.dealId === dealId && c.id === commitmentId)
+    if (!commitment) {
+      const err = new Error('Commitment not found')
+      err.status = 404
+      throw err
+    }
+    if (body.status !== undefined) commitment.status = body.status
+    if (body.label !== undefined) commitment.label = body.label
+    if (body.detail !== undefined) commitment.detail = body.detail
+    if (body.due_date !== undefined || body.dueDate !== undefined) {
+      commitment.dueDate = body.due_date !== undefined ? body.due_date : body.dueDate
+    }
+    commitment.updatedAt = new Date().toISOString()
+    save(db)
+    return { ...commitment }
+  },
+
+  async updateWorkspaceTimezone(timezone) {
+    await delay(100)
+    const db = load()
+    db.workspaceTimezone = timezone
+    save(db)
+    return { workspace_timezone: timezone }
+  },
+
   async addInteraction(dealId, body) {
     await delay(400)
     const db = load()

@@ -1,0 +1,289 @@
+from datetime import UTC, date, datetime
+from uuid import UUID
+
+import pytest
+from conftest import TEST_WORKSPACE, add_workspace, post_deal, post_note, workspace_client
+
+from app.auth import current_account
+from app.backfill_signals import run_backfill
+from app.database import WorkspaceDatabase
+from app.schemas.account import Account
+from app.services.commitment_service import extract_due_date, extract_interaction_commitments
+from app.services.portfolio_service import list_deal_summaries
+from app.schemas.interaction import Interaction
+
+
+OTHER_WORKSPACE = UUID(int=2)
+
+
+# --- Due-date parsing (including Asia/Kolkata around midnight) ---
+
+
+def test_due_date_parsing_explicit_and_yearless_nearest_future():
+    ref_utc = datetime(2026, 5, 10, 10, 0, tzinfo=UTC)
+    assert extract_due_date("I will send the proposal by 2026-05-20.", ref_utc, "UTC") == date(2026, 5, 20)
+    assert extract_due_date("We will share pricing by 12 May.", ref_utc, "UTC") == date(2026, 5, 12)
+    assert extract_due_date("They will send legal redlines by May 15.", ref_utc, "UTC") == date(2026, 5, 15)
+    # Yearless date already passed this year picks next year (nearest future)
+    assert extract_due_date("I will send renewal docs by 5 May.", ref_utc, "UTC") == date(2027, 5, 5)
+
+
+def test_due_date_parsing_relative_and_same_day_weekday():
+    # 2026-05-15 is a Friday
+    friday_utc = datetime(2026, 5, 15, 9, 0, tzinfo=UTC)
+    assert extract_due_date("I will send the deck today.", friday_utc, "UTC") == date(2026, 5, 15)
+    assert extract_due_date("I will send the deck tomorrow.", friday_utc, "UTC") == date(2026, 5, 16)
+    # Same-day weekday means today
+    assert extract_due_date("I will send the deck by Friday.", friday_utc, "UTC") == date(2026, 5, 15)
+    # "tomorrow EOD" must parse as tomorrow, not today
+    assert extract_due_date("I will send the deck by tomorrow EOD.", friday_utc, "UTC") == date(2026, 5, 16)
+    # End of week on Friday is today; on Monday (2026-05-11) it is Friday 2026-05-15
+    assert extract_due_date("I will send the quote by end of week.", friday_utc, "UTC") == date(2026, 5, 15)
+    monday_utc = datetime(2026, 5, 11, 9, 0, tzinfo=UTC)
+    assert extract_due_date("I will send the quote by end of week.", monday_utc, "UTC") == date(2026, 5, 15)
+    assert extract_due_date("They will sign by end of month.", monday_utc, "UTC") == date(2026, 5, 31)
+
+
+def test_due_date_parsing_leaves_ambiguous_phrases_null():
+    ref_utc = datetime(2026, 5, 11, 10, 0, tzinfo=UTC)
+    for text in (
+        "I will send the proposal soon.",
+        "We will share the SOC 2 report ASAP.",
+        "They will review next week.",
+        "We will revisit later this quarter.",
+        "I will send the updated pricing sheet.",
+    ):
+        assert extract_due_date(text, ref_utc, "UTC") is None, f"Expected None for: {text}"
+
+
+def test_due_date_parsing_asia_kolkata_around_midnight():
+    # 2026-05-10 20:00 UTC == 2026-05-11 01:30 IST (Monday)
+    late_utc = datetime(2026, 5, 10, 20, 0, tzinfo=UTC)
+    assert extract_due_date("I will send the deck today.", late_utc, "UTC") == date(2026, 5, 10)
+    assert extract_due_date("I will send the deck today.", late_utc, "Asia/Kolkata") == date(2026, 5, 11)
+    assert extract_due_date("I will follow up tomorrow.", late_utc, "UTC") == date(2026, 5, 11)
+    assert extract_due_date("I will follow up tomorrow.", late_utc, "Asia/Kolkata") == date(2026, 5, 12)
+    # In UTC it is Sunday May 10; in IST it is Monday May 11 -> "by Monday" is today (May 11)
+    assert extract_due_date("We will share the contract by Monday.", late_utc, "Asia/Kolkata") == date(2026, 5, 11)
+
+
+# --- Eval fixture documenting low recall on implied promises ---
+
+
+IMPLIED_PROMISE_EVAL_FIXTURE = [
+    "I'll look into that and circle back.",
+    "Let me check with my team.",
+    "Happy to see what we can do on pricing.",
+    "We should probably get security involved.",
+]
+
+
+def test_eval_fixture_implied_promises_documented():
+    now = datetime(2026, 5, 11, 10, 0, tzinfo=UTC)
+    missed = []
+    for text in IMPLIED_PROMISE_EVAL_FIXTURE:
+        interaction = Interaction(
+            id=UUID(int=999),
+            deal_id=UUID(int=888),
+            interaction_type="call",
+            title="Discovery",
+            content=text,
+            timestamp=now,
+            created_at=now,
+            memory_sync_status="not_configured",
+        )
+        extracted = extract_interaction_commitments(interaction, workspace_timezone="UTC")
+        if not extracted:
+            missed.append(text)
+    # Deterministic rules intentionally miss implied promises; captured here for future AI evals.
+    assert len(missed) == len(IMPLIED_PROMISE_EVAL_FIXTURE)
+
+
+# --- API extraction, PATCH, backfill preservation, overdue IST midnight ---
+
+
+def test_extracts_ours_and_theirs_commitments_with_verbatim_quotes(client):
+    deal = post_deal(client, company_name="Acme Corp")
+    note = post_note(
+        client,
+        deal["id"],
+        content=(
+            "I will send the security questionnaire by 2026-05-12. "
+            "Customer will share legal redlines by 2026-05-15. "
+            "We will follow up soon on sandbox access."
+        ),
+        date="2026-05-10T10:00:00Z",
+    )
+    detail = client.get(f"/api/deals/{deal['id']}").json()
+    commitments = detail["commitments"]
+    assert len(commitments) == 3
+
+    by_dir_quote = {(c["direction"], c["quote"]): c for c in commitments}
+    ours_dated = by_dir_quote[("ours", "I will send the security questionnaire by 2026-05-12")]
+    assert ours_dated["due_date"] == "2026-05-12"
+    assert ours_dated["status"] == "open"
+    assert ours_dated["source_interaction_id"] == note["id"]
+    assert ours_dated["quote"] in note["content"]
+
+    theirs_dated = by_dir_quote[("theirs", "Customer will share legal redlines by 2026-05-15")]
+    assert theirs_dated["due_date"] == "2026-05-15"
+    assert theirs_dated["status"] == "open"
+
+    ours_vague = by_dir_quote[("ours", "We will follow up soon on sandbox access")]
+    assert ours_vague["due_date"] is None
+
+
+def test_patch_commitment_and_backfill_preserves_done_and_dismissed(client):
+    deal = post_deal(client, company_name="Acme Corp")
+    post_note(
+        client,
+        deal["id"],
+        content=(
+            "I will send the revised pricing sheet by 2026-05-12. "
+            "They will send the signed MSA by 2026-05-14."
+        ),
+        date="2026-05-10T10:00:00Z",
+    )
+    commitments = client.get(f"/api/deals/{deal['id']}").json()["commitments"]
+    assert len(commitments) == 2
+    ours = next(c for c in commitments if c["direction"] == "ours")
+    theirs = next(c for c in commitments if c["direction"] == "theirs")
+
+    done_resp = client.patch(
+        f"/api/deals/{deal['id']}/commitments/{ours['id']}",
+        json={"status": "done"},
+    )
+    assert done_resp.status_code == 200
+    assert done_resp.json()["status"] == "done"
+
+    dismiss_resp = client.patch(
+        f"/api/deals/{deal['id']}/commitments/{theirs['id']}",
+        json={"status": "dismissed"},
+    )
+    assert dismiss_resp.status_code == 200
+    assert dismiss_resp.json()["status"] == "dismissed"
+
+    # Re-running backfill must be idempotent and preserve done / dismissed statuses
+    run_backfill(client.app.state.database, workspace_id=TEST_WORKSPACE)
+    run_backfill(client.app.state.database, workspace_id=TEST_WORKSPACE)
+    after = client.get(f"/api/deals/{deal['id']}").json()["commitments"]
+    statuses = {c["id"]: c["status"] for c in after}
+    assert statuses[ours["id"]] == "done"
+    assert statuses[theirs["id"]] == "dismissed"
+    assert len(after) == 2
+
+
+def _account(workspace_id: UUID, role: str = "owner") -> Account:
+    return Account(
+        id=UUID(int=100 + workspace_id.int),
+        workspace_id=workspace_id,
+        workspace_name="Test workspace",
+        workspace_timezone="UTC",
+        email="owner@test.example",
+        full_name="Test Owner",
+        role=role,
+    )
+
+
+def test_overdue_evaluation_in_asia_kolkata_around_midnight(settings):
+    with workspace_client(settings, TEST_WORKSPACE) as client:
+        client.app.dependency_overrides[current_account] = lambda: _account(TEST_WORKSPACE, "owner")
+        # Set workspace timezone to Asia/Kolkata
+        tz_resp = client.patch("/api/workspace/timezone", json={"timezone": "Asia/Kolkata"})
+        assert tz_resp.status_code == 200
+        assert tz_resp.json()["workspace_timezone"] == "Asia/Kolkata"
+
+        deal = post_deal(client, company_name="Mumbai Fintech")
+        # Interaction at 2026-05-10 20:00 UTC == 2026-05-11 01:30 IST
+        post_note(
+            client,
+            deal["id"],
+            content=(
+                "I will send the updated order form today. "
+                "Customer will share procurement contact today."
+            ),
+            date="2026-05-10T20:00:00Z",
+        )
+        detail = client.get(f"/api/deals/{deal['id']}").json()
+        assert {c["due_date"] for c in detail["commitments"]} == {"2026-05-11"}
+
+        ws_db = WorkspaceDatabase(client.app.state.database, TEST_WORKSPACE)
+
+        # At 2026-05-11 18:29 UTC == 2026-05-11 23:59 IST -> NOT overdue yet
+        before_midnight_ist = datetime(2026, 5, 11, 18, 29, tzinfo=UTC)
+        s_before = list_deal_summaries(ws_db, now=before_midnight_ist)[0]
+        assert s_before.overdue_ours_commitments == 0
+        assert s_before.overdue_theirs_commitments == 0
+        assert s_before.open_commitments == 2
+
+        # At 2026-05-11 18:31 UTC == 2026-05-12 00:01 IST -> OVERDUE in IST (still May 11 in UTC!)
+        after_midnight_ist = datetime(2026, 5, 11, 18, 31, tzinfo=UTC)
+        s_after = list_deal_summaries(ws_db, now=after_midnight_ist)[0]
+        assert s_after.overdue_ours_commitments == 1
+        assert s_after.overdue_theirs_commitments == 1
+        assert s_after.next_overdue_ours_label is not None
+        assert s_after.next_overdue_theirs_label is not None
+
+        # Switching timezone back to UTC at 2026-05-11 18:31 UTC -> NOT overdue in UTC yet
+        client.patch("/api/workspace/timezone", json={"timezone": "UTC"})
+        s_utc = list_deal_summaries(ws_db, now=after_midnight_ist)[0]
+        assert s_utc.overdue_ours_commitments == 0
+        assert s_utc.overdue_theirs_commitments == 0
+
+
+def test_commitment_workspace_isolation_and_owner_validation(settings):
+    add_workspace(settings, OTHER_WORKSPACE, "Other Co")
+    with workspace_client(settings, TEST_WORKSPACE) as client, workspace_client(settings, OTHER_WORKSPACE) as other_client:
+        deal_a = post_deal(client, company_name="Alpha")
+        deal_b = post_deal(other_client, company_name="Beta")
+        post_note(
+            client,
+            deal_a["id"],
+            content="I will send the proposal by 2026-05-12.",
+            date="2026-05-10T10:00:00Z",
+        )
+        commitment_a = client.get(f"/api/deals/{deal_a['id']}").json()["commitments"][0]
+        contact_b = other_client.post(
+            f"/api/deals/{deal_b['id']}/contacts",
+            json={"name": "External Person", "email": "ext@beta.example"},
+        ).json()
+
+        # Cross-workspace PATCH returns 404
+        cross = other_client.patch(
+            f"/api/deals/{deal_a['id']}/commitments/{commitment_a['id']}",
+            json={"status": "done"},
+        )
+        assert cross.status_code == 404
+
+        # Cross-workspace contact_id on PATCH returns 422
+        bad_contact = client.patch(
+            f"/api/deals/{deal_a['id']}/commitments/{commitment_a['id']}",
+            json={"contact_id": contact_b["id"]},
+        )
+        assert bad_contact.status_code == 422
+
+        # Wrong deal_id in same workspace returns 404
+        other_deal_a = post_deal(client, company_name="Alpha Two")
+        wrong_deal = client.patch(
+            f"/api/deals/{other_deal_a['id']}/commitments/{commitment_a['id']}",
+            json={"status": "done"},
+        )
+        assert wrong_deal.status_code == 404
+
+        # Other workspace cannot list workspace A's commitments
+        assert other_client.get(f"/api/deals/{deal_b['id']}").json()["commitments"] == []
+
+
+def test_workspace_timezone_role_gating_and_validation(settings):
+    add_workspace(settings, OTHER_WORKSPACE, "Rep WS")
+    with workspace_client(settings, TEST_WORKSPACE) as owner_client, workspace_client(settings, OTHER_WORKSPACE) as rep_client:
+        owner_client.app.dependency_overrides[current_account] = lambda: _account(TEST_WORKSPACE, "owner")
+        rep_client.app.dependency_overrides[current_account] = lambda: _account(OTHER_WORKSPACE, "rep")
+
+        # Rep cannot update workspace timezone
+        denied = rep_client.patch("/api/workspace/timezone", json={"timezone": "Asia/Kolkata"})
+        assert denied.status_code == 403
+
+        # Invalid IANA timezone returns 422
+        bad = owner_client.patch("/api/workspace/timezone", json={"timezone": "Mars/Olympus"})
+        assert bad.status_code == 422

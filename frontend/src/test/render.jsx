@@ -12,6 +12,7 @@ export function createTestWorkspace(overrides = {}) {
     isDemo: false,
     account: {
       workspace_name: 'Acme Workspace',
+      workspace_timezone: 'UTC',
       full_name: 'Test Rep',
       email: 'rep@example.com',
       role: 'rep',
@@ -34,6 +35,8 @@ export function createTestWorkspace(overrides = {}) {
       updateDeal: async (id, d) => ({ id, ...d }),
       updateConcern: async (_dealId, id, d) => ({ id, ...d }),
       updateObjection: async (_dealId, id, d) => ({ id, ...d }),
+      updateCommitment: async (_dealId, id, d) => ({ id, ...d }),
+      updateWorkspaceTimezone: async (tz) => ({ workspace_timezone: tz }),
       addInteraction: async (_dealId, payload) => ({
         id: 'int-new',
         date: new Date().toISOString(),

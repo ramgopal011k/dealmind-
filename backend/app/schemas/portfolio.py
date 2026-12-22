@@ -5,6 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, field_serializer
 
+from .commitment import CommitmentRecord
 from .contact import DealContact
 from .deal import Deal
 from .interaction import Interaction
@@ -37,6 +38,11 @@ class DealSummary(Deal):
     interaction_count: int
     open_concerns: int
     open_objections: int
+    open_commitments: int = 0
+    overdue_ours_commitments: int = 0
+    overdue_theirs_commitments: int = 0
+    next_overdue_ours_label: str | None = None
+    next_overdue_theirs_label: str | None = None
     risk_level: Literal["Low", "Medium", "High"]
 
 
@@ -44,6 +50,7 @@ class DealDetail(DealSummary):
     interactions: list[Interaction]
     concerns: list[Signal]
     objections: list[Signal]
+    commitments: list[CommitmentRecord] = []
     risks: list[Signal]
     contacts: list[DealContact] = []
     unrecognized_speakers: list[str] = []

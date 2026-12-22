@@ -126,18 +126,29 @@ export async function updatePassword(password) {
   }
 }
 
+function detectBrowserTimezone() {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
+    return typeof tz === 'string' && tz.trim() ? tz.trim() : 'UTC'
+  } catch {
+    return 'UTC'
+  }
+}
+
 async function request(path, userId, { method = 'GET', body, timeout = 20000 } = {}) {
   const { data: { session }, error } = await authClient().getSession()
   if (error || !session || session.user.id !== userId) throw new ApiError(messages[401], 401)
 
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), timeout)
+
   try {
     const res = await fetch(`${API_BASE}${path}`, {
       method,
       headers: {
         Accept: 'application/json',
         Authorization: `Bearer ${session.access_token}`,
+        'X-Workspace-Timezone': detectBrowserTimezone(),
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -226,6 +237,11 @@ export function normalizeDeal(raw = {}) {
     interactionCount: Number(first(raw, 'interactionCount', 'interaction_count') ?? 0),
     openObjections: Number(first(raw, 'openObjections', 'open_objections') ?? 0),
     openConcerns: Number(first(raw, 'openConcerns', 'open_concerns') ?? 0),
+    openCommitments: Number(first(raw, 'openCommitments', 'open_commitments') ?? 0),
+    overdueOursCommitments: Number(first(raw, 'overdueOursCommitments', 'overdue_ours_commitments') ?? 0),
+    overdueTheirsCommitments: Number(first(raw, 'overdueTheirsCommitments', 'overdue_theirs_commitments') ?? 0),
+    nextOverdueOursLabel: first(raw, 'nextOverdueOursLabel', 'next_overdue_ours_label') ?? null,
+    nextOverdueTheirsLabel: first(raw, 'nextOverdueTheirsLabel', 'next_overdue_theirs_label') ?? null,
     riskLevel: first(raw, 'riskLevel', 'risk_level') ?? null,
   }
 }
@@ -302,12 +318,31 @@ const normalizeObjection = (raw = {}) => ({
   sourceInteractionIds: signalSourceIds(raw),
 })
 
+const normalizeCommitment = (raw = {}) => ({
+  id: String(first(raw, 'id', '_id') ?? ''),
+  dealId: String(first(raw, 'dealId', 'deal_id') ?? ''),
+  direction: (first(raw, 'direction') ?? 'ours').toLowerCase(),
+  status: (first(raw, 'status') ?? 'open').toLowerCase(),
+  label: first(raw, 'label', 'title') ?? '',
+  detail: first(raw, 'detail', 'description') ?? '',
+  quote: first(raw, 'quote', 'verbatim_quote', 'snippet') ?? '',
+  ownerId: first(raw, 'ownerId', 'owner_id') ?? null,
+  owner: first(raw, 'owner_name', 'owner') ?? '',
+  contactId: first(raw, 'contactId', 'contact_id') ?? null,
+  contactName: first(raw, 'contactName', 'contact_name') ?? null,
+  dueDate: first(raw, 'dueDate', 'due_date') ?? null,
+  sourceInteractionId: String(first(raw, 'sourceInteractionId', 'source_interaction_id') ?? ''),
+  createdAt: first(raw, 'createdAt', 'created_at') ?? null,
+  updatedAt: first(raw, 'updatedAt', 'updated_at') ?? null,
+})
+
 export function normalizeDealDetail(raw = {}) {
   return {
     ...normalizeDeal(raw),
     interactions: arr(raw, 'interactions', 'timeline').map(normalizeInteraction),
     concerns: arr(raw, 'concerns', 'customer_concerns').map(normalizeConcern),
     objections: arr(raw, 'objections', 'unresolved_objections').map(normalizeObjection),
+    commitments: arr(raw, 'commitments').map(normalizeCommitment),
     contacts: arr(raw, 'contacts').map(normalizeContact),
     unrecognizedSpeakers: Array.isArray(first(raw, 'unrecognizedSpeakers', 'unrecognized_speakers'))
       ? first(raw, 'unrecognizedSpeakers', 'unrecognized_speakers').map(String)
@@ -350,6 +385,7 @@ export function normalizeBriefing(raw = {}) {
               sourceInteractionIds: first(o, 'sourceInteractionIds', 'source_interaction_ids') ?? [],
             },
     ),
+    commitments: (first(r, 'commitments') ?? []).map(normalizeCommitment),
     suggestedQuestions: first(r, 'suggestedQuestions', 'suggested_questions', 'questions') ?? [],
     recommendations: first(r, 'recommendations', 'actions') ?? [],
     references: (first(r, 'references', 'supportingInteractions', 'evidence') ?? []).map((ref) => {
@@ -483,6 +519,21 @@ export function workspaceApi(userId) {
     return normalizeObjection(data.objection ?? data.data ?? data)
   }
 
+  async function updateCommitment(dealId, commitmentId, payload) {
+    const data = await call(
+      `/api/deals/${encodeURIComponent(dealId)}/commitments/${encodeURIComponent(commitmentId)}`,
+      { method: 'PATCH', body: payload },
+    )
+    return normalizeCommitment(data.commitment ?? data.data ?? data)
+  }
+
+  async function updateWorkspaceTimezone(timezone) {
+    return call('/api/workspace/timezone', {
+      method: 'PATCH',
+      body: { timezone },
+    })
+  }
+
   async function getInteractions(dealId) {
     const data = await call(`/api/deals/${encodeURIComponent(dealId)}/interactions`)
     return arr(data, 'interactions', 'items', 'timeline').map(normalizeInteraction)
@@ -592,6 +643,8 @@ export function workspaceApi(userId) {
     updateDeal,
     updateConcern,
     updateObjection,
+    updateCommitment,
+    updateWorkspaceTimezone,
     getInteractions,
     addInteraction,
     getBrief,

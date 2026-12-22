@@ -5,11 +5,14 @@ from uuid import UUID
 
 from .config import Settings
 from .database import Database
+from .services.commitment_service import backfill_all_commitments
 from .services.signal_service import BackfillSummary, backfill_all_workspaces
 
 
 def run_backfill(database: Database, workspace_id: UUID | None = None) -> BackfillSummary:
-    return backfill_all_workspaces(database, workspace_id=workspace_id)
+    summary = backfill_all_workspaces(database, workspace_id=workspace_id)
+    backfill_all_commitments(database, workspace_id=workspace_id)
+    return summary
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -260,6 +260,39 @@ export default function BriefingPanel({
             </div>
           </div>
 
+          {briefing.commitments?.length > 0 && (
+            <div>
+              <SectionLabel icon={Target} count={briefing.commitments.length}>
+                Open commitments
+              </SectionLabel>
+              <ul className="space-y-2">
+                {briefing.commitments.map((c) => (
+                  <li key={c.id} className="rounded-lg border border-line bg-inset px-3.5 py-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge tone={c.direction === 'ours' ? 'brand' : 'warn'}>
+                        {c.direction === 'ours' ? 'Ours' : 'Theirs'}
+                      </Badge>
+                      {c.dueDate && (
+                        <span className="num text-[12px] text-ink-3">Due {formatDate(c.dueDate)}</span>
+                      )}
+                      {c.status !== 'open' && <Badge tone="good">{c.status}</Badge>}
+                    </div>
+                    <p className="mt-1.5 text-[13.5px] font-medium text-ink">{c.label}</p>
+                    {c.quote && (
+                      <Quote
+                        className="mt-1.5"
+                        quote={c.quote}
+                        interactionId={c.sourceInteractionId}
+                        interaction={interactionMap.get(c.sourceInteractionId)}
+                        onClick={onCite}
+                      />
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           <div className="grid gap-5 md:grid-cols-2">
             <div>
               <SectionLabel icon={AlertTriangle} count={briefing.unresolvedObjections?.length}>

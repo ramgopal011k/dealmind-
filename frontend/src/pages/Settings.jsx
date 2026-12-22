@@ -28,12 +28,40 @@ function Row({ label, value, mono = false }) {
 }
 
 export default function Settings() {
-  const { account, isDemo, baseUrl, retry, signOut } = useConnection()
+  const { account, isDemo, baseUrl, retry, signOut, api } = useConnection()
   const { hash } = useLocation()
   const { push } = useToast()
   const [testing, setTesting] = useState(false)
   const [resetting, setResetting] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
+  const [timezone, setTimezone] = useState(account.workspace_timezone || 'UTC')
+  const [savingTz, setSavingTz] = useState(false)
+  const canEditTimezone = isDemo || account.role === 'owner' || account.role === 'manager'
+
+  useEffect(() => {
+    setTimezone(account.workspace_timezone || 'UTC')
+  }, [account.workspace_timezone])
+
+  const saveTimezone = async () => {
+    const trimmed = timezone.trim()
+    if (!trimmed) return
+    setSavingTz(true)
+    try {
+      await api.updateWorkspaceTimezone?.(trimmed)
+      push({
+        title: 'Timezone updated',
+        description: `Commitments now evaluate against ${trimmed}.`,
+        tone: 'success',
+      })
+      if (!isDemo) {
+        try { await retry?.() } catch { /* ignore background refresh error */ }
+      }
+    } catch (error) {
+      push({ title: 'Could not update timezone', description: error.message, tone: 'error' })
+    } finally {
+      setSavingTz(false)
+    }
+  }
 
   useEffect(() => {
     if (hash === '#profile') {
@@ -181,6 +209,52 @@ export default function Settings() {
         <div className="border-t border-line">
           <Row label="Your role" value={<span className="capitalize">{isDemo ? 'Demo preview' : account.role}</span>} />
           <Row label="Data scope" value={isDemo ? 'This browser only (localStorage)' : 'Isolated to this Workspace'} />
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line/75 px-5 py-3">
+            <div>
+              <label htmlFor="workspace-timezone" className="text-[13px] text-ink-3">
+                Workspace timezone
+              </label>
+              <p className="text-[11.5px] text-ink-3">Used to evaluate overdue Commitments</p>
+            </div>
+            {canEditTimezone ? (
+              <div className="flex items-center gap-2">
+                <select
+                  id="workspace-timezone"
+                  aria-label="Workspace timezone"
+                  className="field h-9 py-1 text-[13px]"
+                  value={timezone}
+                  onChange={(e) => setTimezone(e.target.value)}
+                >
+                  {[...new Set([
+                    timezone,
+                    account.workspace_timezone || 'UTC',
+                    'UTC',
+                    'Asia/Kolkata',
+                    'America/New_York',
+                    'America/Los_Angeles',
+                    'America/Chicago',
+                    'Europe/London',
+                    'Europe/Berlin',
+                    'Asia/Singapore',
+                    'Asia/Tokyo',
+                    'Australia/Sydney',
+                  ])].filter(Boolean).map((tz) => (
+                    <option key={tz} value={tz}>{tz}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={saveTimezone}
+                  disabled={savingTz}
+                  className="btn btn-soft h-9 px-3 text-[13px]"
+                >
+                  {savingTz ? <Spinner className="size-3.5" /> : 'Save'}
+                </button>
+              </div>
+            ) : (
+              <span className="font-mono text-[12.5px] text-ink-2">{account.workspace_timezone || 'UTC'}</span>
+            )}
+          </div>
         </div>
       </SectionCard>
 

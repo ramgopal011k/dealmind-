@@ -148,8 +148,8 @@ describe('Today page', () => {
     const order = items.map((el) => el.getAttribute('data-company'))
 
     expect(order).toEqual([
-      'Beta Cloud',
       'Alpha Security',
+      'Beta Cloud',
       'Gamma Health',
       'Delta Finance',
       'Epsilon Retail',
@@ -161,16 +161,16 @@ describe('Today page', () => {
     expect(screen.queryByText('Legacy Corp')).not.toBeInTheDocument()
 
     // One crisp reason line per deal, no raw UUID leakage
-    expect(within(items[0]).getByText(/SOC 2 report missing/i)).toBeInTheDocument()
-    expect(within(items[1]).getByText(/1 open objection/i)).toBeInTheDocument()
+    expect(within(items[0]).getByText(/1 open objection/i)).toBeInTheDocument()
     expect(screen.queryByText(/f7f6d820-29f2-4a20-a1b2-999999999999/)).not.toBeInTheDocument()
+    expect(within(items[1]).getByText(/SOC 2 report missing/i)).toBeInTheDocument()
     expect(within(items[2]).getByText(/Marked At Risk · 18d silent/i)).toBeInTheDocument()
     expect(within(items[3]).getByText(/Stalled · 10d silent/i)).toBeInTheDocument()
     expect(within(items[4]).getByText(/16d since last interaction/i)).toBeInTheDocument()
 
     // Clicking a row navigates straight to /deals/:id
     await user.click(within(items[0]).getByRole('link'))
-    expect(await screen.findByText('Brief view for deal-obj-2')).toBeInTheDocument()
+    expect(await screen.findByText('Brief view for deal-obj-1')).toBeInTheDocument()
   })
 
   it('renders paste-a-note onboarding for zero-deal workspaces, fills sample note, creates deal + interaction, and opens its Brief', async () => {

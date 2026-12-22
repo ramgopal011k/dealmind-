@@ -4,7 +4,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from ..database import InvalidOwnerError, WorkspaceDatabase, current_account_id, get_database
+from ..database import InvalidContactError, InvalidOwnerError, WorkspaceDatabase, current_account_id, get_database
+from ..schemas.commitment import CommitmentRecord, CommitmentUpdate
 from ..schemas.deal import Deal, DealCreate, DealUpdate
 from ..schemas.portfolio import DealDetail, DealSummary, Signal
 from ..schemas.signal import ConcernRecord, ConcernUpdate, ObjectionRecord, ObjectionUpdate
@@ -90,6 +91,24 @@ def update_objection(
         raise HTTPException(status_code=422, detail="Owner must belong to this workspace") from exc
     if updated is None:
         raise HTTPException(status_code=404, detail="Objection not found")
+    return updated
+
+
+@router.patch("/{deal_id}/commitments/{commitment_id}")
+def update_commitment(
+    deal: RequestedDeal,
+    commitment_id: UUID,
+    changes: CommitmentUpdate,
+    database: DatabaseDependency,
+) -> CommitmentRecord:
+    try:
+        updated = database.update_commitment(deal.id, commitment_id, changes)
+    except InvalidOwnerError as exc:
+        raise HTTPException(status_code=422, detail="Owner must belong to this workspace") from exc
+    except InvalidContactError as exc:
+        raise HTTPException(status_code=422, detail="Contact must belong to this workspace") from exc
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Commitment not found")
     return updated
 
 

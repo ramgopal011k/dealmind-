@@ -486,6 +486,115 @@ function ObjectionsCard({ objections, interactionMap, onCite, onUpdateStatus, bu
   )
 }
 
+function CommitmentsCard({ commitments = [], interactionMap, onCite, onUpdateStatus, busyId }) {
+  const sorted = [...commitments].sort((a, b) => {
+    const order = { open: 0, done: 1, dismissed: 2 }
+    return (order[a.status] ?? 9) - (order[b.status] ?? 9)
+  })
+  const openCount = sorted.filter((c) => c.status === 'open').length
+  return (
+    <section className="card overflow-hidden" aria-label="Commitments">
+      <header className="flex items-center justify-between border-b border-line px-5 py-3.5">
+        <div className="flex items-center gap-2.5">
+          <h2 className="font-display text-[15px] font-semibold text-ink">Commitments</h2>
+          <span className="num rounded-md border border-line bg-raised px-2 py-0.5 text-[11.5px] text-ink-3">
+            {openCount} open
+          </span>
+        </div>
+      </header>
+      {sorted.length === 0 ? (
+        <EmptyState
+          icon={CircleCheck}
+          title="No commitments on record"
+          description="Promises and follow-ups from interactions appear here with their verbatim Customer Quote."
+        />
+      ) : (
+        <ul className="divide-y divide-line/75">
+          {sorted.map((c) => {
+            const isOpen = c.status === 'open'
+            const isBusy = busyId === c.id
+            return (
+              <li key={c.id} className="px-5 py-3.5">
+                <div className="flex items-start gap-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge tone={c.direction === 'ours' ? 'brand' : 'warn'}>
+                        {c.direction === 'ours' ? 'Ours' : 'Theirs'}
+                      </Badge>
+                      <Badge tone={isOpen ? 'neutral' : c.status === 'done' ? 'good' : 'neutral'}>
+                        {c.status}
+                      </Badge>
+                      {c.dueDate && (
+                        <span className="num text-[12px] text-ink-3">due {formatDate(c.dueDate)}</span>
+                      )}
+                    </div>
+                    <p
+                      className={cx(
+                        'mt-1.5 text-[13.5px] leading-snug',
+                        isOpen ? 'font-medium text-ink' : 'text-ink-3 line-through',
+                      )}
+                    >
+                      {c.label}
+                    </p>
+                    {c.quote && (
+                      <Quote
+                        className="mt-2"
+                        quote={c.quote}
+                        interactionId={c.sourceInteractionId}
+                        interaction={interactionMap?.get(c.sourceInteractionId)}
+                        contactName={c.contactName}
+                        onClick={onCite}
+                      />
+                    )}
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      {c.sourceInteractionId && (
+                        <CiteChip id={c.sourceInteractionId} onClick={onCite} />
+                      )}
+                      {onUpdateStatus && (
+                        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                          {isOpen ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => onUpdateStatus(c.id, 'done')}
+                                className="btn btn-soft h-7 px-2.5 text-[12px]"
+                              >
+                                Mark done
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => onUpdateStatus(c.id, 'dismissed')}
+                                className="btn btn-ghost h-7 px-2.5 text-[12px]"
+                              >
+                                Dismiss
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => onUpdateStatus(c.id, 'open')}
+                              className="btn btn-ghost h-7 px-2.5 text-[12px]"
+                            >
+                              Reopen
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </section>
+  )
+}
+
 function ContactsCard({
   contacts = [],
   unrecognizedSpeakers = [],
@@ -691,6 +800,7 @@ function DealWorkspace({ id }) {
       linkDealContact,
       unlinkDealContact,
       updateConcern,
+      updateCommitment,
       updateDeal,
       updateObjection,
     },
@@ -796,6 +906,39 @@ function DealWorkspace({ id }) {
       }
     },
     [id, updateObjection, toast],
+  )
+
+  const handleUpdateCommitment = useCallback(
+    async (commitmentId, nextStatus) => {
+      setBusySignalId(commitmentId)
+      try {
+        const updated = await updateCommitment(id, commitmentId, { status: nextStatus })
+        setLocalDeal((prev) => {
+          if (!prev) return prev
+          const commitments = (prev.commitments ?? []).map((item) =>
+            item.id === commitmentId ? { ...item, ...updated, status: updated.status ?? nextStatus } : item,
+          )
+          return {
+            ...prev,
+            commitments,
+            openCommitments: commitments.filter((c) => c.status === 'open').length,
+          }
+        })
+        toast.push({
+          title: nextStatus === 'open' ? 'Commitment reopened' : `Commitment ${nextStatus}`,
+          tone: 'success',
+        })
+      } catch (err) {
+        toast.push({
+          title: 'Could not update commitment',
+          description: err?.message || 'Please try again.',
+          tone: 'error',
+        })
+      } finally {
+        setBusySignalId(null)
+      }
+    },
+    [id, updateCommitment, toast],
   )
 
   const loadBrief = useCallback(async () => {
@@ -1167,6 +1310,14 @@ function DealWorkspace({ id }) {
             busy={busyContacts}
             onLink={handleLinkContact}
             onUnlink={handleUnlinkContact}
+          />
+
+          <CommitmentsCard
+            commitments={deal.commitments ?? []}
+            interactionMap={interactionMap}
+            onCite={cite}
+            onUpdateStatus={handleUpdateCommitment}
+            busyId={busySignalId}
           />
 
           <div className="grid gap-4 md:grid-cols-2">
