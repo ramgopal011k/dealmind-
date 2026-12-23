@@ -114,6 +114,7 @@ LLM_REASONING_EFFORT=none # optional; sent only to custom endpoints (use "none" 
 - For Ollama reasoning models (such as `qwen3.5:4b`), set `LLM_REASONING_EFFORT=none` to disable extended thinking tokens and avoid slow responses or timeouts.
 - When `LLM_BASE_URL` is unset, **only** `GROQ_API_KEY` and `GROQ_MODEL` are used.
 - API keys are never logged.
+- Local models are experimental (`qwen3.5:4b` passed 1/3 Ask and 1/3 Brief).
 - If the configured model does not support strict JSON schema output, `Ask` returns a clear 503 error message and `Brief` automatically falls back to the non-AI deterministic briefing.
 
 ## Not implemented (honestly marked in the UI)
