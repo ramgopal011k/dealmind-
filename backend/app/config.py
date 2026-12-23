@@ -33,6 +33,11 @@ class Settings(BaseSettings):
     supabase_url: HttpUrl | None = None
     allow_self_signup: bool = False
     sqlite_path: Path = Path("dealmind.sqlite3")
+    llm_base_url: HttpUrl | None = None
+    llm_api_key: SecretStr | None = None
+    llm_model: str | None = None
+    llm_timeout_seconds: float = Field(default=120.0, gt=0)
+    llm_reasoning_effort: str | None = None
     groq_api_key: SecretStr | None = None
     groq_model: str = "openai/gpt-oss-20b"
     hindsight_api_url: HttpUrl = HttpUrl("https://api.hindsight.ai")

@@ -318,6 +318,19 @@ def list_deal_summaries(
     ]
 
 
+DASHBOARD_EXCERPT_CHARS = 280
+
+
+def _excerpt_interaction(record: Interaction, max_chars: int = DASHBOARD_EXCERPT_CHARS) -> Interaction:
+    if len(record.content) <= max_chars:
+        return record
+    clipped = record.content[:max_chars].rstrip()
+    last_space = clipped.rfind(" ")
+    if last_space > max_chars // 2:
+        clipped = clipped[:last_space].rstrip()
+    return record.model_copy(update={"content": f"{clipped}…"})
+
+
 def build_dashboard(database: WorkspaceDatabase) -> Dashboard:
     now = datetime.now(UTC)
     local_today = _local_today(now, database.get_workspace_timezone())
@@ -393,7 +406,7 @@ def build_dashboard(database: WorkspaceDatabase) -> Dashboard:
             value_at_risk=sum((deal.deal_value for deal in at_risk), Decimal(0)),
         ),
         deals=summaries,
-        interactions=recent,
+        interactions=[_excerpt_interaction(item) for item in recent],
         pipeline=[
             PipelineStage(stage=stage, count=len(values), value=sum(values, Decimal(0)))
             for stage, values in stage_totals.items()
@@ -439,7 +452,7 @@ def build_intelligence(database: WorkspaceDatabase) -> Intelligence:
             for record in open_objections
             if record.deal_id in deal_ids
         ],
-        interactions=recent,
+        interactions=[_excerpt_interaction(item) for item in recent],
         memory_sync=MemoryCounts(
             total=sum(sync_counts.values()),
             synced=sync_counts.get("synced", 0),

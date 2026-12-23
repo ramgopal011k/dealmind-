@@ -97,6 +97,26 @@ camelCase or snake_case — both are normalised.
   health probe, dashboard, list, create, add interaction, briefing normalisation, ask normalisation — pass.
 - Visual QA at 1440×900 desktop and 390×844 mobile.
 
+## Backend LLM configuration (Groq or OpenAI-compatible / Ollama)
+
+By default, the backend uses Groq via `GROQ_API_KEY` and `GROQ_MODEL` (see [`backend/.env.example`](backend/.env.example)).
+To use any OpenAI-compatible endpoint (including local Ollama), set:
+
+```bash
+LLM_BASE_URL=http://localhost:11434/v1
+LLM_API_KEY=            # optional for local Ollama
+LLM_MODEL=qwen3.5:4b
+LLM_TIMEOUT_SECONDS=120   # default for custom endpoints (Groq stays at 15s)
+LLM_REASONING_EFFORT=none # optional; sent only to custom endpoints (use "none" for Ollama reasoning models like qwen3.5:4b)
+```
+
+- When using Ollama, set Ollama's context length to **at least `32000`** (for example: `OLLAMA_CONTEXT_LENGTH=32000 ollama serve`) so long deal transcripts fit without truncation.
+- For Ollama reasoning models (such as `qwen3.5:4b`), set `LLM_REASONING_EFFORT=none` to disable extended thinking tokens and avoid slow responses or timeouts.
+- When `LLM_BASE_URL` is unset, **only** `GROQ_API_KEY` and `GROQ_MODEL` are used.
+- API keys are never logged.
+- Local models are experimental (`qwen3.5:4b` passed 1/3 Ask and 1/3 Brief).
+- If the configured model does not support strict JSON schema output, `Ask` returns a clear 503 error message and `Brief` automatically falls back to the non-AI deterministic briefing.
+
 ## Not implemented (honestly marked in the UI)
 
 - Notifications/alerts (bell opens an empty-state popover saying it is not connected).

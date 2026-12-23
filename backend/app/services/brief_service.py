@@ -480,7 +480,7 @@ async def generate_and_save_brief(
             status="ready",
         )
 
-    if not history or llm.client is None:
+    if not history or not llm.is_configured:
         return await run_in_threadpool(persist_deterministic)
 
     if user_id is not None:

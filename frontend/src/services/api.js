@@ -597,13 +597,18 @@ export function workspaceApi(userId) {
     return normalizeInteraction(data)
   }
 
+  const AI_REQUEST_TIMEOUT_MS = 130000
+
   async function getBrief(dealId) {
     const data = await call(`/api/deals/${encodeURIComponent(dealId)}/brief`)
     return normalizeBriefing(data)
   }
 
   async function generateBriefing(dealId) {
-    const data = await call(`/api/deals/${encodeURIComponent(dealId)}/briefing`, { method: 'POST' })
+    const data = await call(`/api/deals/${encodeURIComponent(dealId)}/briefing`, {
+      method: 'POST',
+      timeout: AI_REQUEST_TIMEOUT_MS,
+    })
     return normalizeBriefing(data)
   }
 
@@ -611,6 +616,7 @@ export function workspaceApi(userId) {
     const data = await call(`/api/deals/${encodeURIComponent(dealId)}/ask`, {
       method: 'POST',
       body: { question },
+      timeout: AI_REQUEST_TIMEOUT_MS,
     })
     return normalizeAnswer(data)
   }
