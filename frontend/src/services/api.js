@@ -640,6 +640,25 @@ export function workspaceApi(userId) {
     }
   }
 
+  async function getNudges() {
+    const data = await call('/api/nudges')
+    const items = arr(data, 'items').map((raw) => ({
+      id: String(first(raw, 'id') ?? ''),
+      kind: first(raw, 'kind') ?? 'stale_deal',
+      dealId: String(first(raw, 'dealId', 'deal_id') ?? ''),
+      companyName: first(raw, 'companyName', 'company_name') ?? 'Deal',
+      title: first(raw, 'title') ?? '',
+      detail: first(raw, 'detail') ?? '',
+      severity: first(raw, 'severity') ?? 'medium',
+      occurredAt: first(raw, 'occurredAt', 'occurred_at') ?? null,
+    }))
+    return {
+      staleDays: Number(first(data, 'staleDays', 'stale_days') ?? 14),
+      count: Number(first(data, 'count') ?? items.length),
+      items,
+    }
+  }
+
   async function getContacts({ search = '' } = {}) {
     const data = await call(`/api/contacts${qs({ search })}`)
     return arr(data, 'contacts', 'items').map(normalizeContact)
@@ -705,6 +724,7 @@ export function workspaceApi(userId) {
     generateBriefing,
     askDealMind,
     getIntelligence,
+    getNudges,
     getContacts,
     createContact,
     updateContact,

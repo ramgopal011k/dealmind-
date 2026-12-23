@@ -252,9 +252,34 @@ function GlobalSearch() {
 }
 
 function Notifications() {
-  const { path } = useConnection()
+  const { path, api } = useConnection()
   const [open, setOpen] = useState(false)
+  const [nudges, setNudges] = useState({ staleDays: 14, count: 0, items: [] })
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState(null)
   const ref = useRef(null)
+
+  const loadNudges = useCallback(async () => {
+    if (typeof api?.getNudges !== 'function') return
+    setLoading(true)
+    setError(null)
+    try {
+      const data = await api.getNudges()
+      setNudges({
+        staleDays: Number(data?.staleDays ?? 14),
+        count: Number(data?.count ?? data?.items?.length ?? 0),
+        items: Array.isArray(data?.items) ? data.items : [],
+      })
+    } catch (err) {
+      setError(err?.message || 'Could not load nudges.')
+    } finally {
+      setLoading(false)
+    }
+  }, [api])
+
+  useEffect(() => {
+    void loadNudges()
+  }, [loadNudges])
 
   useEffect(() => {
     if (!open) return
@@ -272,35 +297,83 @@ function Notifications() {
     }
   }, [open])
 
+  const kindLabel = (kind) => {
+    if (kind === 'stale_deal') return 'Stale deal'
+    if (kind === 'overdue_commitment') return 'Overdue commitment'
+    if (kind === 'high_risk_objection') return 'High-risk objection'
+    return 'Nudge'
+  }
+
   return (
     <div ref={ref} className="relative">
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-label="Notifications"
+        onClick={() => {
+          const next = !open
+          setOpen(next)
+          if (next) void loadNudges()
+        }}
+        aria-label={nudges.count > 0 ? `Notifications (${nudges.count})` : 'Notifications'}
         aria-expanded={open}
         className="relative flex size-9 items-center justify-center rounded-lg border border-transparent text-ink-2 transition-colors hover:border-line hover:bg-hover hover:text-ink"
       >
         <Bell className="size-[18px]" />
+        {nudges.count > 0 && (
+          <span className="num absolute -top-0.5 -right-0.5 flex min-w-4 items-center justify-center rounded-full bg-bad px-1 text-[10px] leading-4 font-semibold text-white">
+            {nudges.count > 99 ? '99+' : nudges.count}
+          </span>
+        )}
       </button>
       {open && (
-        <div className="popover absolute right-0 z-50 mt-2 w-80 overflow-hidden">
+        <div className="popover absolute right-0 z-50 mt-2 w-80 overflow-hidden sm:w-96">
           <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
-            <span className="eyebrow">Notifications</span>
-            <span className="text-[12px] text-ink-3">Not connected</span>
+            <span className="eyebrow">Nudges</span>
+            <span className="text-[12px] text-ink-3">
+              {loading ? 'Refreshing…' : `${nudges.staleDays}-day stale window`}
+            </span>
           </div>
-          <div className="px-4 py-4">
-            <p className="text-[14px] font-semibold text-ink">Alerts are not wired yet</p>
-            <p className="mt-1.5 text-[13px] leading-relaxed text-ink-3">
-              Deal-risk and memory-sync alerts will appear here once the notifications endpoint ships. Current
-              concerns and objections are available on Portfolio.
-            </p>
+          {error ? (
+            <div className="px-4 py-4">
+              <p className="text-[13px] text-bad-ink">{error}</p>
+            </div>
+          ) : nudges.items.length === 0 ? (
+            <div className="px-4 py-5">
+              <p className="text-[13.5px] font-semibold text-ink">All caught up</p>
+              <p className="mt-1 text-[12.5px] leading-relaxed text-ink-3">
+                No stale deals ({nudges.staleDays}+ days), overdue commitments, or high-risk objections right now.
+              </p>
+            </div>
+          ) : (
+            <ul className="max-h-80 divide-y divide-line overflow-y-auto">
+              {nudges.items.map((item) => (
+                <li key={item.id}>
+                  <Link
+                    to={path(`/deals/${item.dealId}`)}
+                    onClick={() => setOpen(false)}
+                    className="row-hover block px-4 py-3 text-left"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-[13px] font-semibold text-ink">{item.companyName}</span>
+                      <Badge tone={item.severity === 'high' ? 'bad' : 'warn'}>
+                        {kindLabel(item.kind)}
+                      </Badge>
+                    </div>
+                    <p className="mt-1 text-[13px] font-medium text-ink-2">{item.title}</p>
+                    {item.detail && (
+                      <p className="mt-0.5 line-clamp-2 text-[12px] text-ink-3">{item.detail}</p>
+                    )}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="border-t border-line px-4 py-2.5">
             <Link
-              to={path('/portfolio')}
+              to={path('/')}
               onClick={() => setOpen(false)}
-              className="mt-3 inline-flex text-[13px] font-medium text-brand-2 hover:underline"
+              className="inline-flex text-[12.5px] font-medium text-brand-2 hover:underline"
             >
-              Open Portfolio →
+              Open Today →
             </Link>
           </div>
         </div>

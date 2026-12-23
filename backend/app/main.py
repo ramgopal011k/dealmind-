@@ -10,7 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from .auth import AccountDependency, TokenVerifier
 from .config import Settings
 from .database import Database
-from .routes import ai, contacts, dashboard, deals, interactions, transcripts
+from .routes import ai, contacts, dashboard, deals, interactions, nudges, transcripts
 from .schemas.account import Account, WorkspaceTimezoneUpdate
 from .services.llm_service import AIRateLimited, AIUnavailable, InvalidAIResponse, LLMService
 from .services.memory_service import MemoryService
@@ -58,6 +58,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(transcripts.router, prefix="/api")
     api.include_router(ai.router, prefix="/api")
     api.include_router(dashboard.router, prefix="/api")
+    api.include_router(nudges.router, prefix="/api")
 
     @api.middleware("http")
     async def prevent_private_cache(request: Request, call_next):

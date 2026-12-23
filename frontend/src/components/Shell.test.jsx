@@ -18,11 +18,39 @@ const DEALS = [
   },
 ]
 
+const NUDGES = {
+  staleDays: 14,
+  count: 2,
+  items: [
+    {
+      id: 'stale-d1',
+      kind: 'stale_deal',
+      dealId: 'd1',
+      companyName: 'Acme Corp',
+      title: 'No activity for 18 days',
+      detail: 'Follow up to keep momentum.',
+      severity: 'medium',
+      occurredAt: '2026-12-05T10:00:00Z',
+    },
+    {
+      id: 'obj-1',
+      kind: 'high_risk_objection',
+      dealId: 'd1',
+      companyName: 'Acme Corp',
+      title: 'Security review blocker',
+      detail: 'Procurement approval is blocked.',
+      severity: 'high',
+      occurredAt: '2026-12-08T10:00:00Z',
+    },
+  ],
+}
+
 function renderShell(route = '/') {
   const workspace = createTestWorkspace({
     api: {
       getDeals: async () => DEALS,
       getDeal: async () => ({ ...DEALS[0], interactions: [], concerns: [], objections: [] }),
+      getNudges: async () => NUDGES,
     },
   })
 
@@ -69,11 +97,12 @@ describe('Shell Escape key handling', () => {
     const user = userEvent.setup()
     renderShell()
 
-    // Notifications
-    await user.click(screen.getByRole('button', { name: 'Notifications' }))
-    expect(screen.getByText('Alerts are not wired yet')).toBeInTheDocument()
+    // Notifications (live Nudges popover)
+    await user.click(screen.getByRole('button', { name: /Notifications/i }))
+    expect(await screen.findByText('No activity for 18 days')).toBeInTheDocument()
+    expect(screen.getByText('Security review blocker')).toBeInTheDocument()
     await user.keyboard('{Escape}')
-    expect(screen.queryByText('Alerts are not wired yet')).not.toBeInTheDocument()
+    expect(screen.queryByText('No activity for 18 days')).not.toBeInTheDocument()
 
     // UserMenu
     await user.click(screen.getByRole('button', { name: 'Profile menu' }))
