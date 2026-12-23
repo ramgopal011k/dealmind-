@@ -243,3 +243,104 @@ def test_provider_invalid_json_gets_one_compact_retry(provider, recovers):
         else:
             assert response.status_code == 502
             assert response.json() == {"detail": "AI returned an invalid response"}
+
+
+def test_openai_compatible_endpoint_works_without_api_key(monkeypatch, settings):
+    seen = {}
+
+    def handler(request):
+        seen["url"] = str(request.url)
+        seen["auth"] = request.headers.get("authorization")
+        seen["body"] = json.loads(request.content)
+        return completion({"quotes": [{"interaction_id": note_id, "quote": note_text}], "suggestions": []})
+
+    original_client = llm_service.httpx.Client
+    monkeypatch.setattr(
+        llm_service.httpx,
+        "Client",
+        lambda **kwargs: original_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    configured = settings.model_copy(
+        update={
+            "groq_api_key": None,
+            "llm_base_url": "http://localhost:11434/v1",
+            "llm_api_key": None,
+            "llm_model": "llama3.2",
+        }
+    )
+    note_text = "The buyer requested SOC 2 documentation."
+    with workspace_client(configured) as client:
+        deal_id = post_deal(client)["id"]
+        note_id = post_note(client, deal_id, note_text)["id"]
+        response = client.post(f"/api/deals/{deal_id}/ask", json={"question": "What did they request?"})
+        assert response.status_code == 200, response.text
+        assert seen["url"] == "http://localhost:11434/v1/chat/completions"
+        assert seen["auth"] is None
+        assert seen["body"]["model"] == "llama3.2"
+        assert note_text in response.json()["answer"]
+
+
+def test_openai_compatible_sends_api_key_and_never_logs_it(monkeypatch, settings, caplog):
+    secret = "sk-super-secret-do-not-log-12345"
+    seen_auth = {}
+
+    def handler(request):
+        seen_auth["value"] = request.headers.get("authorization")
+        return httpx.Response(500, json={"error": {"message": "upstream failure"}})
+
+    original_client = llm_service.httpx.Client
+    monkeypatch.setattr(
+        llm_service.httpx,
+        "Client",
+        lambda **kwargs: original_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    configured = settings.model_copy(
+        update={
+            "groq_api_key": None,
+            "llm_base_url": "https://llm.example.test/v1",
+            "llm_api_key": SecretStr(secret),
+            "llm_model": "custom-model",
+        }
+    )
+    with caplog.at_level("WARNING"), workspace_client(configured) as client:
+        deal_id = post_deal(client)["id"]
+        post_note(client, deal_id, "Customer asked about pricing.")
+        response = client.post(f"/api/deals/{deal_id}/ask", json={"question": "What about pricing?"})
+        assert response.status_code == 503
+        assert seen_auth["value"] == f"Bearer {secret}"
+        assert secret not in caplog.text
+        assert secret not in response.text
+
+
+def test_unsupported_strict_json_schema_shows_clear_message_and_keeps_fallback(monkeypatch, settings):
+    def handler(_request):
+        return httpx.Response(
+            400,
+            json={"error": {"message": "response_format type json_schema with strict mode is not supported"}},
+        )
+
+    original_client = llm_service.httpx.Client
+    monkeypatch.setattr(
+        llm_service.httpx,
+        "Client",
+        lambda **kwargs: original_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    configured = settings.model_copy(
+        update={
+            "groq_api_key": None,
+            "llm_base_url": "http://localhost:11434/v1",
+            "llm_api_key": None,
+            "llm_model": "tiny-local-model",
+        }
+    )
+    with workspace_client(configured) as client:
+        deal_id = post_deal(client)["id"]
+        post_note(client, deal_id, "The buyer asked for a security review.")
+        ask_resp = client.post(f"/api/deals/{deal_id}/ask", json={"question": "What happened?"})
+        assert ask_resp.status_code == 503
+        assert "strict json schema" in ask_resp.json()["detail"].lower()
+
+        brief_resp = client.post(f"/api/deals/{deal_id}/briefing")
+        assert brief_resp.status_code == 200
+        assert brief_resp.json()["generation_mode"] == "deterministic"
+        assert brief_resp.json()["status"] == "ready"

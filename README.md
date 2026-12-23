@@ -97,6 +97,21 @@ camelCase or snake_case — both are normalised.
   health probe, dashboard, list, create, add interaction, briefing normalisation, ask normalisation — pass.
 - Visual QA at 1440×900 desktop and 390×844 mobile.
 
+## Backend LLM configuration (Groq or OpenAI-compatible / Ollama)
+
+By default, the backend uses Groq via `GROQ_API_KEY` and `GROQ_MODEL` (see [`backend/.env.example`](backend/.env.example)).
+To use any OpenAI-compatible endpoint (including local Ollama), set:
+
+```bash
+LLM_BASE_URL=http://localhost:11434/v1
+LLM_API_KEY=            # optional for local Ollama
+LLM_MODEL=llama3.2
+```
+
+- When `LLM_BASE_URL` is unset, `GROQ_API_KEY` and `GROQ_MODEL` continue to work unchanged.
+- API keys are never logged.
+- If the configured model does not support strict JSON schema output, `Ask` returns a clear 503 error message and `Brief` automatically falls back to the non-AI deterministic briefing.
+
 ## Not implemented (honestly marked in the UI)
 
 - Notifications/alerts (bell opens an empty-state popover saying it is not connected).

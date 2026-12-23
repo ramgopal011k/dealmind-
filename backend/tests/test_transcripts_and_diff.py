@@ -272,9 +272,13 @@ def test_end_to_end_60kb_plus_transcript_all_surfaces_work(client, monkeypatch):
     assert list_resp.status_code == 200
     assert any(d["id"] == deal["id"] for d in list_resp.json())
 
-    # Today / dashboard
+    # Today / dashboard (must send a short excerpt, not the full transcript)
     dash_resp = client.get("/api/dashboard")
     assert dash_resp.status_code == 200
+    dash_interactions = dash_resp.json()["interactions"]
+    dash_tr = next(i for i in dash_interactions if i["id"] == tr_id)
+    assert len(dash_tr["content"]) < 500
+    assert len(dash_tr["content"]) < len(transcript)
 
     # What Changed diff
     diff_resp = client.get(f"/api/deals/{deal['id']}/diff")

@@ -5,6 +5,7 @@ from math import isfinite
 from time import monotonic, sleep
 from typing import TypeVar
 
+import httpx
 from groq import BadRequestError, Groq, GroqError, RateLimitError
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -17,6 +18,7 @@ from ..schemas.interaction import Interaction
 logger = logging.getLogger(__name__)
 GROQ_TIMEOUT = 15.0
 MAX_RETRY_DELAY = 2.0
+SCHEMA_UNSUPPORTED_MESSAGE = "The configured model does not support strict JSON schema output."
 TYPOGRAPHIC_PUNCTUATION = str.maketrans({
     "‐": "-", "‑": "-", "‘": "'", "’": "'", "“": '"', "”": '"',
 })
@@ -123,26 +125,58 @@ def unique_references(verified: dict[Evidence, InteractionReference]) -> list[In
     return sorted(by_interaction.values(), key=lambda reference: (reference.date, reference.interaction_id))
 
 
-def retry_delay(error: RateLimitError) -> float | None:
+def retry_delay(error: RateLimitError | httpx.Response) -> float | None:
+    headers = error.headers if isinstance(error, httpx.Response) else error.response.headers
     try:
-        delay = float(error.response.headers.get("retry-after", ""))
+        delay = float(headers.get("retry-after", ""))
     except ValueError:
         return None
     return delay if isfinite(delay) and delay >= 0 else None
 
 
+def _is_schema_unsupported(body: object, status_code: int | None = None) -> bool:
+    if status_code not in (None, 400, 422):
+        return False
+    text = json.dumps(body, ensure_ascii=False).casefold() if isinstance(body, (dict, list)) else str(body or "").casefold()
+    if "json_validate_failed" in text:
+        return False
+    return any(
+        term in text
+        for term in ("json_schema", "response_format", "strict", "structured output")
+    ) and any(
+        term in text
+        for term in ("not support", "unsupported", "invalid", "unrecognized", "unknown", "does not accept")
+    )
+
+
 class LLMService:
     def __init__(self, settings: Settings):
-        self.model = settings.groq_model
+        self.model = settings.llm_model or settings.groq_model
         self.client = None
-        if settings.groq_api_key:
-            self.client = Groq(
-                api_key=settings.groq_api_key.get_secret_value(), timeout=GROQ_TIMEOUT, max_retries=0
-            )
+        self._http_client: httpx.Client | None = None
+        self._chat_url: str | None = None
+        self._provider_label = "Groq"
+
+        if settings.llm_base_url:
+            base = str(settings.llm_base_url).rstrip("/")
+            self._chat_url = f"{base}/chat/completions"
+            self._provider_label = "LLM endpoint"
+            headers = {"Content-Type": "application/json"}
+            if settings.llm_api_key:
+                headers["Authorization"] = f"Bearer {settings.llm_api_key.get_secret_value()}"
+            self._http_client = httpx.Client(headers=headers, timeout=GROQ_TIMEOUT)
+        else:
+            api_key = settings.llm_api_key or settings.groq_api_key
+            if api_key:
+                self.client = Groq(
+                    api_key=api_key.get_secret_value(), timeout=GROQ_TIMEOUT, max_retries=0
+                )
 
     def close(self) -> None:
         if self.client is not None:
             self.client.close()
+        if self._http_client is not None:
+            self._http_client.close()
 
     def _complete(
         self,
@@ -152,7 +186,7 @@ class LLMService:
         history: list[Interaction],
         question: str | None = None,
     ) -> Output:
-        if self.client is None:
+        if self._http_client is None and self.client is None:
             raise AIUnavailable("Groq is not configured")
         context = {
             "deal": deal.model_dump(mode="json", exclude={"owner_id", "owner_name"}),
@@ -167,7 +201,17 @@ class LLMService:
         deadline = monotonic() + GROQ_TIMEOUT
         for attempt in range(2):
             try:
+                if self._http_client is not None:
+                    return self._request_openai_compatible(schema, prompt, context, deadline)
                 return self._request_completion(schema, prompt, context, deadline)
+            except AIRateLimited as error:
+                delay = error.retry_after
+                if (
+                    attempt != 0 or delay is None or delay > MAX_RETRY_DELAY
+                    or deadline - monotonic() <= delay + 1
+                ):
+                    raise
+                sleep(delay)
             except RateLimitError as error:
                 delay = retry_delay(error)
                 if (
@@ -178,19 +222,76 @@ class LLMService:
                 sleep(delay)
             except BadRequestError as error:
                 body = error.body
+                if _is_schema_unsupported(body, getattr(error, "status_code", 400)):
+                    logger.warning("%s does not support strict JSON schema output", self._provider_label)
+                    raise AIUnavailable(SCHEMA_UNSUPPORTED_MESSAGE) from error
                 detail = body.get("error", body) if isinstance(body, dict) else None
                 if not isinstance(detail, dict) or detail.get("code") != "json_validate_failed":
-                    logger.warning("Groq rejected the request (%s)", type(error).__name__)
-                    raise AIUnavailable("Groq is unavailable") from error
+                    logger.warning("%s rejected the request (%s)", self._provider_label, type(error).__name__)
+                    raise AIUnavailable(f"{self._provider_label} is unavailable") from error
                 if attempt != 0 or deadline - monotonic() <= 1:
                     raise InvalidAIResponse("AI returned an invalid response") from error
                 prompt += (
                     "\nProduce one compact JSON object exactly matching the schema. "
                     "Use at most one item per array and quote only the relevant sentence."
                 )
-            except GroqError as error:
-                logger.warning("Groq request failed (%s)", type(error).__name__)
-                raise AIUnavailable("Groq is unavailable") from error
+            except InvalidAIResponse:
+                if attempt != 0 or deadline - monotonic() <= 1:
+                    raise
+                prompt += (
+                    "\nProduce one compact JSON object exactly matching the schema. "
+                    "Use at most one item per array and quote only the relevant sentence."
+                )
+            except (GroqError, httpx.HTTPError) as error:
+                logger.warning("%s request failed (%s)", self._provider_label, type(error).__name__)
+                raise AIUnavailable(f"{self._provider_label} is unavailable") from error
+
+    def _request_openai_compatible(
+        self, schema: type[Output], prompt: str, context: dict, deadline: float
+    ) -> Output:
+        timeout = deadline - monotonic()
+        if timeout <= 0:
+            raise AIUnavailable(f"{self._provider_label} timed out")
+        payload = {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": f"{SYSTEM_PROMPT}\n{prompt}"},
+                {"role": "user", "content": json.dumps(context, ensure_ascii=False)},
+            ],
+            "max_tokens": 4096,
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": schema.__name__,
+                    "strict": True,
+                    "schema": schema.model_json_schema(),
+                },
+            },
+        }
+        response = self._http_client.post(self._chat_url, json=payload, timeout=timeout)
+        if response.status_code == 429:
+            raise AIRateLimited(retry_delay(response))
+        try:
+            body = response.json()
+        except ValueError:
+            body = response.text
+        if response.status_code >= 400:
+            if _is_schema_unsupported(body, response.status_code):
+                logger.warning("%s does not support strict JSON schema output", self._provider_label)
+                raise AIUnavailable(SCHEMA_UNSUPPORTED_MESSAGE)
+            detail = body.get("error", body) if isinstance(body, dict) else None
+            if isinstance(detail, dict) and detail.get("code") == "json_validate_failed":
+                raise InvalidAIResponse("AI returned an invalid response")
+            logger.warning("%s rejected the request (status %s)", self._provider_label, response.status_code)
+            raise AIUnavailable(f"{self._provider_label} is unavailable")
+        choices = body.get("choices") if isinstance(body, dict) else None
+        if not choices or choices[0].get("finish_reason") not in ("stop", None):
+            raise InvalidAIResponse("AI returned an invalid response")
+        content = (choices[0].get("message") or {}).get("content") or ""
+        try:
+            return schema.model_validate_json(content)
+        except ValidationError as error:
+            raise InvalidAIResponse("AI returned an invalid response") from error
 
     def _request_completion(
         self, schema: type[Output], prompt: str, context: dict, deadline: float
