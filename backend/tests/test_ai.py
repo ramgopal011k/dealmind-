@@ -107,6 +107,7 @@ def test_meeting_briefing_and_evidence_backed_answer(provider):
         assert answer.json()["evidence"] == [{
             "interaction_id": second["id"], "quote": postponement,
             "type": "meeting", "date": second["timestamp"],
+            "contact_id": None, "contact_name": None,
         }]
         unknown = client.post(f"{prefix}/ask", json={"question": "Who signed the agreement?"})
         assert unknown.status_code == 200

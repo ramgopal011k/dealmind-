@@ -32,8 +32,19 @@ function isOpenDeal(deal) {
   return true
 }
 
+function detectBrowserTimezone() {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
+    return typeof tz === 'string' && tz.trim() ? tz.trim() : 'UTC'
+  } catch {
+    return 'UTC'
+  }
+}
+
 function classifyDeal(deal, reasonsByDealId) {
   const openObjections = Number(deal.openObjections) || 0
+  const overdueOurs = Number(deal.overdueOursCommitments) || 0
+  const overdueTheirs = Number(deal.overdueTheirsCommitments) || 0
   const riskLevel = String(deal.riskLevel ?? '').toLowerCase()
   const isHighRisk = deal.status === 'At Risk' || riskLevel === 'high' || riskLevel === 'critical'
   const isMediumRisk = !isHighRisk && (deal.status === 'Stalled' || riskLevel === 'medium')
@@ -48,31 +59,43 @@ function classifyDeal(deal, reasonsByDealId) {
   let reason = ''
   let tone = 'neutral'
 
-  if (openObjections > 0) {
+  if (openObjections > 0 || overdueOurs > 0) {
     tier = 1
     tone = 'bad'
-    if (cleanedReasons.length > 0) {
-      const extra = openObjections > 1 ? ` (+${openObjections - 1} more)` : ''
+    if (overdueOurs > 0 && openObjections === 0) {
+      const label = deal.nextOverdueOursLabel || `${overdueOurs} overdue commitment${overdueOurs === 1 ? '' : 's'}`
+      reason = `Overdue (ours): ${label}${silentPart}`
+    } else if (cleanedReasons.length > 0) {
+      const extraCount = openObjections > 1 ? openObjections - 1 : 0
+      const extraParts = []
+      if (extraCount > 0) extraParts.push(`+${extraCount} more`)
+      if (overdueOurs > 0) extraParts.push(`${overdueOurs} overdue ours`)
+      const extra = extraParts.length ? ` (${extraParts.join(', ')})` : ''
       reason = `${cleanedReasons[0]}${extra}${silentPart}`
     } else {
-      reason = `${openObjections} open objection${openObjections === 1 ? '' : 's'}${silentPart}`
+      const parts = [`${openObjections} open objection${openObjections === 1 ? '' : 's'}`]
+      if (overdueOurs > 0) parts.push(`${overdueOurs} overdue (ours)`)
+      reason = `${parts.join(' · ')}${silentPart}`
     }
-  } else if (isHighRisk) {
+  } else if (overdueTheirs > 0) {
     tier = 2
-    tone = 'bad'
-    const label = deal.status === 'At Risk' ? 'Marked At Risk' : 'High risk'
-    reason = `${label}${silentPart}`
-  } else if (isMediumRisk) {
-    tier = 3
     tone = 'warn'
-    const label = deal.status === 'Stalled' ? 'Stalled' : 'Medium risk'
-    reason = `${label}${silentPart}`
-  } else if (isStale) {
+    const label = deal.nextOverdueTheirsLabel || `${overdueTheirs} overdue commitment${overdueTheirs === 1 ? '' : 's'}`
+    reason = `Waiting (theirs): ${label}${silentPart}`
+  } else if (isHighRisk) {
+    tier = 3
+    tone = 'bad'
+    reason = `${deal.status === 'At Risk' ? 'Marked At Risk' : 'High risk'}${silentPart}`
+  } else if (isMediumRisk) {
     tier = 4
+    tone = 'warn'
+    reason = `${deal.status === 'Stalled' ? 'Stalled' : 'Medium risk'}${silentPart}`
+  } else if (isStale) {
+    tier = 5
     tone = 'warn'
     reason = `${silentDays}d since last interaction`
   } else {
-    tier = 5
+    tier = 6
     tone = 'good'
     if (deal.status === 'New') {
       reason = silentDays !== null && silentDays > 0 ? `New · ${silentDays}d since last interaction` : 'New opportunity'
@@ -85,6 +108,8 @@ function classifyDeal(deal, reasonsByDealId) {
     deal,
     tier,
     openObjections,
+    overdueOurs,
+    overdueTheirs,
     isHighRisk,
     silentDays: silentDays ?? -1,
     reason,
@@ -110,29 +135,28 @@ export function rankOpenDeals(deals = [], priorityDeals = []) {
     .map((deal) => classifyDeal(deal, reasonsByDealId))
     .sort((a, b) => {
       if (a.tier !== b.tier) return a.tier - b.tier
+      const valueDiff = (Number(b.deal.value) || 0) - (Number(a.deal.value) || 0)
+      if (valueDiff !== 0) return valueDiff
       if (a.tier === 1 && a.openObjections !== b.openObjections) {
         return b.openObjections - a.openObjections
       }
-      if (a.tier === 1 && a.isHighRisk !== b.isHighRisk) {
-        return Number(b.isHighRisk) - Number(a.isHighRisk)
-      }
-      if ((a.tier === 2 || a.tier === 3 || a.tier === 4) && a.silentDays !== b.silentDays) {
+      if ((a.tier === 3 || a.tier === 4) && a.silentDays !== b.silentDays) {
         return b.silentDays - a.silentDays
       }
-      const valueDiff = (Number(b.deal.value) || 0) - (Number(a.deal.value) || 0)
-      if (valueDiff !== 0) return valueDiff
       return String(a.deal.company || '').localeCompare(String(b.deal.company || ''))
     })
 }
 
 function OnboardingView() {
   const navigate = useNavigate()
-  const { path, api: { createDeal, addInteraction } } = useConnection()
+  const { account, path, api: { createDeal, addInteraction, updateWorkspaceTimezone } } = useConnection()
   const { push } = useToast()
 
+  const detectedTz = useMemo(() => detectBrowserTimezone(), [])
   const [company, setCompany] = useState('')
   const [note, setNote] = useState('')
   const [title, setTitle] = useState('')
+  const [timezone, setTimezone] = useState(account?.workspace_timezone && account.workspace_timezone !== 'UTC' ? account.workspace_timezone : detectedTz)
   const [errors, setErrors] = useState({})
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('')
@@ -156,6 +180,13 @@ function OnboardingView() {
     setSubmitting(true)
     setSubmitError('')
     try {
+      if (timezone && updateWorkspaceTimezone && (account?.role === 'owner' || account?.role === 'manager')) {
+        try {
+          await updateWorkspaceTimezone(timezone)
+        } catch {
+          // Non-fatal: still create the deal and note.
+        }
+      }
       const created = await createDeal({
         company: company.trim(),
         value: 0,
@@ -227,6 +258,36 @@ function OnboardingView() {
               aria-invalid={Boolean(errors.note)}
             />
             {errors.note && <p className="text-[12.5px] text-bad-ink">{errors.note}</p>}
+          </Field>
+
+          <Field
+            label="Workspace timezone"
+            htmlFor="onboarding-timezone"
+            hint="Used to evaluate overdue Commitments on the right calendar day."
+          >
+            <select
+              id="onboarding-timezone"
+              className="field"
+              value={timezone}
+              onChange={(e) => setTimezone(e.target.value)}
+            >
+              {[...new Set([
+                timezone,
+                detectedTz,
+                'UTC',
+                'Asia/Kolkata',
+                'America/New_York',
+                'America/Los_Angeles',
+                'America/Chicago',
+                'Europe/London',
+                'Europe/Berlin',
+                'Asia/Singapore',
+                'Asia/Tokyo',
+                'Australia/Sydney',
+              ])].filter(Boolean).map((tz) => (
+                <option key={tz} value={tz}>{tz}</option>
+              ))}
+            </select>
           </Field>
 
           {submitError && (
@@ -353,7 +414,7 @@ export default function Today() {
         <section className="card overflow-hidden" aria-label="Open deals ranked by priority">
           <div className="flex items-center justify-between border-b border-line px-5 py-3">
             <p className="eyebrow">Focus order</p>
-            <p className="text-[12px] text-ink-3">Open Objections · Risk · 14+ days silent</p>
+            <p className="text-[12px] text-ink-3">Blockers · Waiting on customer · Risk · 14+ days silent</p>
           </div>
           <ul aria-label="Deals needing focus" className="divide-y divide-line/80">
             {ranked.map(({ deal, reason, tone }) => (

@@ -1,10 +1,13 @@
 from collections import defaultdict
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ..database import DealInteractionStats, WorkspaceDatabase
+from ..schemas.commitment import CommitmentRecord
+from ..schemas.contact import DealContact
 from ..schemas.deal import Deal
 from ..schemas.interaction import Interaction
 from ..schemas.portfolio import (
@@ -12,10 +15,39 @@ from ..schemas.portfolio import (
     PipelineStage, PortfolioSignal, Signal,
 )
 from ..schemas.signal import ConcernRecord, ObjectionRecord
+from .contact_service import attribute_quote_speaker, find_unrecognized_speakers
 from .signal_service import NEGATION, NEGATIVE, POSTPONEMENT
 
 
 CLOSED_STAGES = {"closed won", "closed lost"}
+
+
+def _local_today(now: datetime, workspace_timezone: str = "UTC") -> date:
+    utc_now = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
+    try:
+        tz = ZoneInfo(workspace_timezone or "UTC")
+    except ZoneInfoNotFoundError:
+        tz = ZoneInfo("UTC")
+    return utc_now.astimezone(tz).date()
+
+
+def _commitment_metrics(
+    commitments: list[CommitmentRecord], local_today: date
+) -> dict[str, int | str | None]:
+    open_items = [c for c in commitments if c.status == "open"]
+    overdue_ours = [
+        c for c in open_items if c.direction == "ours" and c.due_date is not None and c.due_date < local_today
+    ]
+    overdue_theirs = [
+        c for c in open_items if c.direction == "theirs" and c.due_date is not None and c.due_date < local_today
+    ]
+    return {
+        "open_commitments": len(open_items),
+        "overdue_ours_commitments": len(overdue_ours),
+        "overdue_theirs_commitments": len(overdue_theirs),
+        "next_overdue_ours_label": overdue_ours[0].label if overdue_ours else None,
+        "next_overdue_theirs_label": overdue_theirs[0].label if overdue_theirs else None,
+    }
 
 
 def _signal_from_record(record: ConcernRecord | ObjectionRecord) -> Signal:
@@ -111,6 +143,9 @@ def _summarize_deal(
     extra_risks: list[Signal],
     last_interaction_id: UUID | None,
     now: datetime,
+    *,
+    commitments: list[CommitmentRecord] | None = None,
+    local_today: date | None = None,
 ) -> tuple[DealSummary, list[Signal]]:
     last_interaction_at = stats.last_interaction_at if stats is not None else None
     interaction_count = stats.interaction_count if stats is not None else 0
@@ -121,6 +156,7 @@ def _summarize_deal(
     fields = deal.model_dump()
     if level == "High":
         fields["status"] = "At Risk"
+    c_metrics = _commitment_metrics(commitments or [], local_today or _local_today(now))
     summary = DealSummary(
         **fields,
         recorded_status=deal.status,
@@ -129,8 +165,38 @@ def _summarize_deal(
         open_concerns=open_concerns_count,
         open_objections=len(open_objections),
         risk_level=level,
+        **c_metrics,
     )
     return summary, risks
+
+
+def _attribute_signals(
+    signals: list[Signal],
+    interactions_by_id: dict[str, Interaction],
+    contacts: list[DealContact],
+) -> list[Signal]:
+    if not contacts:
+        return signals
+    attributed: list[Signal] = []
+    for signal in signals:
+        source_id = signal.source_interaction_id or (
+            signal.source_interaction_ids[0] if signal.source_interaction_ids else None
+        )
+        interaction = interactions_by_id.get(source_id) if source_id else None
+        speaker = (
+            attribute_quote_speaker(interaction.content, signal.quote, contacts)
+            if interaction is not None and signal.quote
+            else None
+        )
+        if speaker is not None:
+            attributed.append(
+                signal.model_copy(
+                    update={"contact_id": speaker.contact_id, "contact_name": speaker.contact_name}
+                )
+            )
+        else:
+            attributed.append(signal)
+    return attributed
 
 
 def assess_deal(
@@ -140,6 +206,9 @@ def assess_deal(
     *,
     concerns: list[ConcernRecord],
     objections: list[ObjectionRecord],
+    commitments: list[CommitmentRecord] | None = None,
+    contacts: list[DealContact] | None = None,
+    workspace_timezone: str = "UTC",
 ) -> DealDetail:
     history = sorted(history, key=lambda record: (record.timestamp, record.id))
     last = history[-1] if history else None
@@ -148,8 +217,15 @@ def assess_deal(
         if last is not None
         else None
     )
-    concern_signals = [_signal_from_record(record) for record in concerns]
-    objection_signals = [_signal_from_record(record) for record in objections]
+    linked_contacts = list(contacts or [])
+    commitment_list = list(commitments or [])
+    interactions_by_id = {str(record.id): record for record in history}
+    concern_signals = _attribute_signals(
+        [_signal_from_record(record) for record in concerns], interactions_by_id, linked_contacts
+    )
+    objection_signals = _attribute_signals(
+        [_signal_from_record(record) for record in objections], interactions_by_id, linked_contacts
+    )
     open_concerns = [item for item in concern_signals if item.status == "open"]
     open_objections = [item for item in objection_signals if item.status == "open"]
     extra_risks = _interaction_risks(history, now)
@@ -161,13 +237,18 @@ def assess_deal(
         extra_risks,
         last.id if last is not None else None,
         now,
+        commitments=commitment_list,
+        local_today=_local_today(now, workspace_timezone),
     )
     return DealDetail(
         **summary.model_dump(),
         interactions=history,
         concerns=concern_signals,
         objections=objection_signals,
+        commitments=commitment_list,
         risks=risks,
+        contacts=linked_contacts,
+        unrecognized_speakers=find_unrecognized_speakers(history, linked_contacts),
     )
 
 
@@ -180,6 +261,9 @@ def get_deal_detail(
         now or datetime.now(UTC),
         concerns=database.list_concerns(deal.id),
         objections=database.list_objections(deal.id),
+        commitments=database.list_commitments(deal.id),
+        contacts=database.list_deal_contacts(deal.id),
+        workspace_timezone=database.get_workspace_timezone(),
     )
 
 
@@ -195,6 +279,15 @@ def _group_signals_by_deal(
     return concerns_by_deal, objections_by_deal
 
 
+def _group_commitments_by_deal(
+    commitments: list[CommitmentRecord],
+) -> dict[UUID, list[CommitmentRecord]]:
+    grouped: dict[UUID, list[CommitmentRecord]] = defaultdict(list)
+    for record in commitments:
+        grouped[record.deal_id].append(record)
+    return grouped
+
+
 def list_deal_summaries(
     database: WorkspaceDatabase, search: str = "", now: datetime | None = None
 ) -> list[DealSummary]:
@@ -202,11 +295,13 @@ def list_deal_summaries(
     deals = database.list_deals(search=search)
     if not deals:
         return []
+    local_today = _local_today(current, database.get_workspace_timezone())
     stats_by_deal = database.interaction_stats_by_deal()
     concerns_by_deal, objections_by_deal = _group_signals_by_deal(
         database.list_concerns(status="open"),
         database.list_objections(status="open"),
     )
+    commitments_by_deal = _group_commitments_by_deal(database.list_commitments(status="open"))
     return [
         _summarize_deal(
             deal,
@@ -216,6 +311,8 @@ def list_deal_summaries(
             [],
             None,
             current,
+            commitments=commitments_by_deal[deal.id],
+            local_today=local_today,
         )[0]
         for deal in deals
     ]
@@ -223,6 +320,7 @@ def list_deal_summaries(
 
 def build_dashboard(database: WorkspaceDatabase) -> Dashboard:
     now = datetime.now(UTC)
+    local_today = _local_today(now, database.get_workspace_timezone())
     raw_deals = database.list_deals()
     stats_by_deal = database.interaction_stats_by_deal()
     recent_activity = database.count_recent_interactions(now - timedelta(days=7))
@@ -231,6 +329,7 @@ def build_dashboard(database: WorkspaceDatabase) -> Dashboard:
         database.list_concerns(status="open"),
         database.list_objections(status="open"),
     )
+    commitments_by_deal = _group_commitments_by_deal(database.list_commitments(status="open"))
     recent_by_deal: dict[UUID, list[Interaction]] = defaultdict(list)
     for item in recent:
         recent_by_deal[item.deal_id].append(item)
@@ -250,6 +349,8 @@ def build_dashboard(database: WorkspaceDatabase) -> Dashboard:
             _interaction_risks(deal_recent, now),
             deal_recent[-1].id if deal_recent else None,
             now,
+            commitments=commitments_by_deal[deal.id],
+            local_today=local_today,
         )
         summaries.append(summary)
         risks_by_deal[deal.id] = risks
@@ -258,8 +359,21 @@ def build_dashboard(database: WorkspaceDatabase) -> Dashboard:
     active = [deal for deal in summaries if not is_closed(deal)]
     at_risk = [deal for deal in active if deal.risk_level == "High"]
     priorities = sorted(
-        (deal for deal in active if deal.risk_level in {"High", "Medium"}),
-        key=lambda deal: (deal.risk_level == "High", deal.open_objections, deal.deal_value, deal.id),
+        (
+            deal
+            for deal in active
+            if deal.risk_level in {"High", "Medium"}
+            or deal.overdue_ours_commitments > 0
+            or deal.overdue_theirs_commitments > 0
+        ),
+        key=lambda deal: (
+            deal.open_objections > 0 or deal.overdue_ours_commitments > 0,
+            deal.overdue_theirs_commitments > 0,
+            deal.risk_level == "High",
+            deal.open_objections,
+            deal.deal_value,
+            deal.id,
+        ),
         reverse=True,
     )
     stage_totals: dict[str, list[Decimal]] = defaultdict(list)

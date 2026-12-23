@@ -126,18 +126,29 @@ export async function updatePassword(password) {
   }
 }
 
+function detectBrowserTimezone() {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
+    return typeof tz === 'string' && tz.trim() ? tz.trim() : 'UTC'
+  } catch {
+    return 'UTC'
+  }
+}
+
 async function request(path, userId, { method = 'GET', body, timeout = 20000 } = {}) {
   const { data: { session }, error } = await authClient().getSession()
   if (error || !session || session.user.id !== userId) throw new ApiError(messages[401], 401)
 
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), timeout)
+
   try {
     const res = await fetch(`${API_BASE}${path}`, {
       method,
       headers: {
         Accept: 'application/json',
         Authorization: `Bearer ${session.access_token}`,
+        'X-Workspace-Timezone': detectBrowserTimezone(),
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -226,6 +237,11 @@ export function normalizeDeal(raw = {}) {
     interactionCount: Number(first(raw, 'interactionCount', 'interaction_count') ?? 0),
     openObjections: Number(first(raw, 'openObjections', 'open_objections') ?? 0),
     openConcerns: Number(first(raw, 'openConcerns', 'open_concerns') ?? 0),
+    openCommitments: Number(first(raw, 'openCommitments', 'open_commitments') ?? 0),
+    overdueOursCommitments: Number(first(raw, 'overdueOursCommitments', 'overdue_ours_commitments') ?? 0),
+    overdueTheirsCommitments: Number(first(raw, 'overdueTheirsCommitments', 'overdue_theirs_commitments') ?? 0),
+    nextOverdueOursLabel: first(raw, 'nextOverdueOursLabel', 'next_overdue_ours_label') ?? null,
+    nextOverdueTheirsLabel: first(raw, 'nextOverdueTheirsLabel', 'next_overdue_theirs_label') ?? null,
     riskLevel: first(raw, 'riskLevel', 'risk_level') ?? null,
   }
 }
@@ -256,6 +272,17 @@ const signalSourceIds = (raw = {}) => {
   return single ? [String(single)] : []
 }
 
+const normalizeContact = (raw = {}) => ({
+  id: String(first(raw, 'id', '_id') ?? ''),
+  name: first(raw, 'name', 'full_name') ?? '',
+  email: first(raw, 'email') ?? null,
+  companyName: first(raw, 'companyName', 'company_name') ?? null,
+  title: first(raw, 'title') ?? null,
+  phone: first(raw, 'phone') ?? null,
+  role: first(raw, 'role') ?? null,
+  linkedAt: first(raw, 'linkedAt', 'linked_at') ?? null,
+})
+
 const normalizeConcern = (raw = {}) => ({
   id: String(first(raw, 'id', '_id') ?? ''),
   label: first(raw, 'label', 'title', 'concern', 'text') ?? '',
@@ -264,6 +291,8 @@ const normalizeConcern = (raw = {}) => ({
   category: first(raw, 'category', 'type') ?? 'general',
   severity: (first(raw, 'severity', 'level') ?? 'medium').toLowerCase(),
   status: (first(raw, 'status') ?? 'open').toLowerCase(),
+  contactId: first(raw, 'contactId', 'contact_id') ?? null,
+  contactName: first(raw, 'contactName', 'contact_name') ?? null,
   ownerId: first(raw, 'ownerId', 'owner_id') ?? null,
   owner: first(raw, 'owner_name', 'owner') ?? '',
   dueDate: first(raw, 'dueDate', 'due_date') ?? null,
@@ -279,6 +308,8 @@ const normalizeObjection = (raw = {}) => ({
   quote: first(raw, 'quote', 'verbatim_quote', 'snippet') ?? '',
   severity: (first(raw, 'severity', 'level') ?? 'high').toLowerCase(),
   status: (first(raw, 'status') ?? 'open').toLowerCase(),
+  contactId: first(raw, 'contactId', 'contact_id') ?? null,
+  contactName: first(raw, 'contactName', 'contact_name') ?? null,
   raisedAt: first(raw, 'raisedAt', 'raised_at', 'created_at') ?? null,
   updatedAt: first(raw, 'updatedAt', 'updated_at') ?? null,
   ownerId: first(raw, 'ownerId', 'owner_id') ?? null,
@@ -287,12 +318,35 @@ const normalizeObjection = (raw = {}) => ({
   sourceInteractionIds: signalSourceIds(raw),
 })
 
+const normalizeCommitment = (raw = {}) => ({
+  id: String(first(raw, 'id', '_id') ?? ''),
+  dealId: String(first(raw, 'dealId', 'deal_id') ?? ''),
+  direction: (first(raw, 'direction') ?? 'ours').toLowerCase(),
+  status: (first(raw, 'status') ?? 'open').toLowerCase(),
+  label: first(raw, 'label', 'title') ?? '',
+  detail: first(raw, 'detail', 'description') ?? '',
+  quote: first(raw, 'quote', 'verbatim_quote', 'snippet') ?? '',
+  ownerId: first(raw, 'ownerId', 'owner_id') ?? null,
+  owner: first(raw, 'owner_name', 'owner') ?? '',
+  contactId: first(raw, 'contactId', 'contact_id') ?? null,
+  contactName: first(raw, 'contactName', 'contact_name') ?? null,
+  dueDate: first(raw, 'dueDate', 'due_date') ?? null,
+  sourceInteractionId: String(first(raw, 'sourceInteractionId', 'source_interaction_id') ?? ''),
+  createdAt: first(raw, 'createdAt', 'created_at') ?? null,
+  updatedAt: first(raw, 'updatedAt', 'updated_at') ?? null,
+})
+
 export function normalizeDealDetail(raw = {}) {
   return {
     ...normalizeDeal(raw),
     interactions: arr(raw, 'interactions', 'timeline').map(normalizeInteraction),
     concerns: arr(raw, 'concerns', 'customer_concerns').map(normalizeConcern),
     objections: arr(raw, 'objections', 'unresolved_objections').map(normalizeObjection),
+    commitments: arr(raw, 'commitments').map(normalizeCommitment),
+    contacts: arr(raw, 'contacts').map(normalizeContact),
+    unrecognizedSpeakers: Array.isArray(first(raw, 'unrecognizedSpeakers', 'unrecognized_speakers'))
+      ? first(raw, 'unrecognizedSpeakers', 'unrecognized_speakers').map(String)
+      : [],
   }
 }
 
@@ -331,15 +385,18 @@ export function normalizeBriefing(raw = {}) {
               sourceInteractionIds: first(o, 'sourceInteractionIds', 'source_interaction_ids') ?? [],
             },
     ),
+    commitments: (first(r, 'commitments') ?? []).map(normalizeCommitment),
     suggestedQuestions: first(r, 'suggestedQuestions', 'suggested_questions', 'questions') ?? [],
     recommendations: first(r, 'recommendations', 'actions') ?? [],
     references: (first(r, 'references', 'supportingInteractions', 'evidence') ?? []).map((ref) => {
-      if (typeof ref === 'string') return { interactionId: ref, quote: '', date: null, type: null }
+      if (typeof ref === 'string') return { interactionId: ref, quote: '', date: null, type: null, contactId: null, contactName: null }
       return {
         interactionId: String(first(ref, 'interactionId', 'interaction_id', 'id') ?? ''),
         quote: first(ref, 'quote', 'snippet', 'content') ?? '',
         date: first(ref, 'date', 'occurred_at') ?? null,
         type: first(ref, 'type') ?? null,
+        contactId: first(ref, 'contactId', 'contact_id') ?? null,
+        contactName: first(ref, 'contactName', 'contact_name') ?? null,
       }
     }),
   }
@@ -350,12 +407,14 @@ function normalizeAnswer(raw = {}) {
   return {
     answer: first(r, 'answer', 'response', 'text', 'message', 'content') ?? '',
     evidence: (first(r, 'evidence', 'sources', 'citations', 'supportingInteractions') ?? []).map((e) => {
-      if (typeof e === 'string') return { interactionId: e, snippet: '', date: null, type: null }
+      if (typeof e === 'string') return { interactionId: e, snippet: '', date: null, type: null, contactId: null, contactName: null }
       return {
         interactionId: String(first(e, 'interactionId', 'interaction_id', 'id') ?? ''),
         snippet: first(e, 'snippet', 'quote', 'content', 'text') ?? '',
         date: first(e, 'date', 'occurred_at') ?? null,
         type: first(e, 'type') ?? null,
+        contactId: first(e, 'contactId', 'contact_id') ?? null,
+        contactName: first(e, 'contactName', 'contact_name') ?? null,
       }
     }),
     confidence: first(r, 'confidence') ?? null,
@@ -460,6 +519,21 @@ export function workspaceApi(userId) {
     return normalizeObjection(data.objection ?? data.data ?? data)
   }
 
+  async function updateCommitment(dealId, commitmentId, payload) {
+    const data = await call(
+      `/api/deals/${encodeURIComponent(dealId)}/commitments/${encodeURIComponent(commitmentId)}`,
+      { method: 'PATCH', body: payload },
+    )
+    return normalizeCommitment(data.commitment ?? data.data ?? data)
+  }
+
+  async function updateWorkspaceTimezone(timezone) {
+    return call('/api/workspace/timezone', {
+      method: 'PATCH',
+      body: { timezone },
+    })
+  }
+
   async function getInteractions(dealId) {
     const data = await call(`/api/deals/${encodeURIComponent(dealId)}/interactions`)
     return arr(data, 'interactions', 'items', 'timeline').map(normalizeInteraction)
@@ -475,6 +549,52 @@ export function workspaceApi(userId) {
       },
     })
     return normalizeInteraction(data.interaction ?? data.data ?? data)
+  }
+
+  async function getDealDiff(dealId) {
+    return call(`/api/deals/${encodeURIComponent(dealId)}/diff`)
+  }
+
+  async function uploadTranscript(dealId, { file = null, content = '', filename = 'transcript.txt', type = 'call', title = '' } = {}) {
+    if (file) {
+      const { data: { session }, error } = await authClient().getSession()
+      if (error || !session || session.user.id !== userId) throw new ApiError(messages[401], 401)
+      const form = new FormData()
+      form.append('file', file)
+      form.append('interaction_type', type === 'meeting' ? 'meeting' : 'call')
+      if (title) form.append('title', title)
+      const res = await fetch(`${API_BASE}/api/deals/${encodeURIComponent(dealId)}/transcripts`, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+          'X-Workspace-Timezone': detectBrowserTimezone(),
+        },
+        body: form,
+        cache: 'no-store',
+      })
+      if (!res.ok) {
+        let detail = null
+        try {
+          const payload = await res.json()
+          if (typeof payload?.detail === 'string' && payload.detail.trim()) detail = payload.detail
+        } catch {
+          // ignore
+        }
+        throw new ApiError(detail || messages[res.status] || 'Could not upload transcript.', res.status)
+      }
+      return normalizeInteraction(await res.json())
+    }
+    const data = await call(`/api/deals/${encodeURIComponent(dealId)}/transcripts`, {
+      method: 'POST',
+      body: {
+        interaction_type: type === 'meeting' ? 'meeting' : 'call',
+        title,
+        content,
+        filename,
+      },
+    })
+    return normalizeInteraction(data)
   }
 
   async function getBrief(dealId) {
@@ -514,6 +634,53 @@ export function workspaceApi(userId) {
     }
   }
 
+  async function getContacts({ search = '' } = {}) {
+    const data = await call(`/api/contacts${qs({ search })}`)
+    return arr(data, 'contacts', 'items').map(normalizeContact)
+  }
+
+  async function createContact(payload) {
+    const data = await call('/api/contacts', { method: 'POST', body: payload })
+    return normalizeContact(data.contact ?? data.data ?? data)
+  }
+
+  async function updateContact(contactId, payload) {
+    const data = await call(`/api/contacts/${encodeURIComponent(contactId)}`, {
+      method: 'PATCH',
+      body: payload,
+    })
+    return normalizeContact(data.contact ?? data.data ?? data)
+  }
+
+  async function getDealContacts(dealId) {
+    const data = await call(`/api/deals/${encodeURIComponent(dealId)}/contacts`)
+    return arr(data, 'contacts', 'items').map(normalizeContact)
+  }
+
+  async function linkDealContact(dealId, payload) {
+    const data = await call(`/api/deals/${encodeURIComponent(dealId)}/contacts`, {
+      method: 'POST',
+      body: payload,
+    })
+    return normalizeContact(data.contact ?? data.data ?? data)
+  }
+
+  async function unlinkDealContact(dealId, contactId) {
+    const { data: { session }, error } = await authClient().getSession()
+    if (error || !session || session.user.id !== userId) throw new ApiError(messages[401], 401)
+    const res = await fetch(
+      `${API_BASE}/api/deals/${encodeURIComponent(dealId)}/contacts/${encodeURIComponent(contactId)}`,
+      {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${session.access_token}` },
+        cache: 'no-store',
+      },
+    )
+    if (!res.ok) {
+      throw new ApiError(messages[res.status] || 'Could not unlink contact.', res.status)
+    }
+  }
+
   return {
     getDashboard,
     getDeals,
@@ -522,11 +689,21 @@ export function workspaceApi(userId) {
     updateDeal,
     updateConcern,
     updateObjection,
+    updateCommitment,
+    updateWorkspaceTimezone,
     getInteractions,
     addInteraction,
+    getDealDiff,
+    uploadTranscript,
     getBrief,
     generateBriefing,
     askDealMind,
     getIntelligence,
+    getContacts,
+    createContact,
+    updateContact,
+    getDealContacts,
+    linkDealContact,
+    unlinkDealContact,
   }
 }

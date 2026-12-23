@@ -21,11 +21,23 @@ class InteractionReference(BaseModel):
     quote: str
     date: datetime
     type: str
+    contact_id: UUID | None = None
+    contact_name: str | None = None
 
 
 class BriefingFinding(BaseModel):
     label: str
     source_interaction_ids: list[str]
+
+
+class BriefingCommitment(BaseModel):
+    id: UUID
+    direction: Literal["ours", "theirs"]
+    status: Literal["open", "done", "dismissed"]
+    label: str
+    quote: str
+    due_date: str | None = None
+    source_interaction_id: UUID
 
 
 class Answer(BaseModel):
@@ -42,6 +54,7 @@ class Briefing(BaseModel):
     customer_overview: str
     previous_concerns: list[BriefingFinding] = Field(default_factory=list)
     unresolved_objections: list[BriefingFinding] = Field(default_factory=list)
+    commitments: list[BriefingCommitment] = Field(default_factory=list)
     recent_developments: list[str] = Field(default_factory=list)
     suggested_questions: list[str] = Field(default_factory=list)
     recommendations: list[str] = Field(default_factory=list)

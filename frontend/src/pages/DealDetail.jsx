@@ -13,6 +13,7 @@ import {
   MessageSquare,
   MessageSquarePlus,
   Pencil,
+  Plus,
   RotateCcw,
   ShieldAlert,
   UserRound,
@@ -378,6 +379,7 @@ function ConcernsCard({ concerns, interactionMap, onCite, onUpdateStatus, busyId
                       quote={c.quote}
                       interactionId={c.sourceInteractionIds?.[0]}
                       interaction={interactionMap?.get(c.sourceInteractionIds?.[0])}
+                      contactName={c.contactName}
                       onClick={onCite}
                     />
                   </div>
@@ -454,6 +456,7 @@ function ObjectionsCard({ objections, interactionMap, onCite, onUpdateStatus, bu
                         quote={o.quote}
                         interactionId={o.sourceInteractionIds?.[0]}
                         interaction={interactionMap?.get(o.sourceInteractionIds?.[0])}
+                        contactName={o.contactName}
                         onClick={onCite}
                       />
                     )}
@@ -483,6 +486,302 @@ function ObjectionsCard({ objections, interactionMap, onCite, onUpdateStatus, bu
   )
 }
 
+function CommitmentsCard({ commitments = [], interactionMap, onCite, onUpdateStatus, busyId }) {
+  const sorted = [...commitments].sort((a, b) => {
+    const order = { open: 0, done: 1, dismissed: 2 }
+    return (order[a.status] ?? 9) - (order[b.status] ?? 9)
+  })
+  const openCount = sorted.filter((c) => c.status === 'open').length
+  return (
+    <section className="card overflow-hidden" aria-label="Commitments">
+      <header className="flex items-center justify-between border-b border-line px-5 py-3.5">
+        <div className="flex items-center gap-2.5">
+          <h2 className="font-display text-[15px] font-semibold text-ink">Commitments</h2>
+          <span className="num rounded-md border border-line bg-raised px-2 py-0.5 text-[11.5px] text-ink-3">
+            {openCount} open
+          </span>
+        </div>
+      </header>
+      {sorted.length === 0 ? (
+        <EmptyState
+          icon={CircleCheck}
+          title="No commitments on record"
+          description="Promises and follow-ups from interactions appear here with their verbatim Customer Quote."
+        />
+      ) : (
+        <ul className="divide-y divide-line/75">
+          {sorted.map((c) => {
+            const isOpen = c.status === 'open'
+            const isBusy = busyId === c.id
+            return (
+              <li key={c.id} className="px-5 py-3.5">
+                <div className="flex items-start gap-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge tone={c.direction === 'ours' ? 'brand' : 'warn'}>
+                        {c.direction === 'ours' ? 'Ours' : 'Theirs'}
+                      </Badge>
+                      <Badge tone={isOpen ? 'neutral' : c.status === 'done' ? 'good' : 'neutral'}>
+                        {c.status}
+                      </Badge>
+                      {c.dueDate && (
+                        <span className="num text-[12px] text-ink-3">due {formatDate(c.dueDate)}</span>
+                      )}
+                    </div>
+                    <p
+                      className={cx(
+                        'mt-1.5 text-[13.5px] leading-snug',
+                        isOpen ? 'font-medium text-ink' : 'text-ink-3 line-through',
+                      )}
+                    >
+                      {c.label}
+                    </p>
+                    {c.quote && (
+                      <Quote
+                        className="mt-2"
+                        quote={c.quote}
+                        interactionId={c.sourceInteractionId}
+                        interaction={interactionMap?.get(c.sourceInteractionId)}
+                        contactName={c.contactName}
+                        onClick={onCite}
+                      />
+                    )}
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      {c.sourceInteractionId && (
+                        <CiteChip id={c.sourceInteractionId} onClick={onCite} />
+                      )}
+                      {onUpdateStatus && (
+                        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                          {isOpen ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => onUpdateStatus(c.id, 'done')}
+                                className="btn btn-soft h-7 px-2.5 text-[12px]"
+                              >
+                                Mark done
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => onUpdateStatus(c.id, 'dismissed')}
+                                className="btn btn-ghost h-7 px-2.5 text-[12px]"
+                              >
+                                Dismiss
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => onUpdateStatus(c.id, 'open')}
+                              className="btn btn-ghost h-7 px-2.5 text-[12px]"
+                            >
+                              Reopen
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+function ContactsCard({
+  contacts = [],
+  unrecognizedSpeakers = [],
+  workspaceContacts = [],
+  busy = false,
+  onLink,
+  onUnlink,
+}) {
+  const [adding, setAdding] = useState(false)
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [role, setRole] = useState('')
+  const [error, setError] = useState('')
+
+  const linkedIds = new Set(contacts.map((c) => c.id))
+  const availableExisting = workspaceContacts.filter((c) => !linkedIds.has(c.id))
+
+  const quickLink = async (payload) => {
+    setError('')
+    try {
+      await onLink?.(payload)
+    } catch (err) {
+      setError(err?.message || 'Could not link contact.')
+    }
+  }
+
+  const submit = async (e) => {
+    e.preventDefault()
+    const trimmedName = name.trim()
+    if (!trimmedName) {
+      setError('Contact name is required.')
+      return
+    }
+    setError('')
+    const payload = { name: trimmedName }
+    if (email.trim()) payload.email = email.trim()
+    if (role.trim()) payload.role = role.trim()
+    try {
+      await onLink?.(payload)
+      setName('')
+      setEmail('')
+      setRole('')
+      setAdding(false)
+    } catch (err) {
+      setError(err?.message || 'Could not add contact.')
+    }
+  }
+
+  return (
+    <section className="card overflow-hidden" aria-label="Contacts">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3.5">
+        <div className="flex items-center gap-2">
+          <Users className="size-4 text-brand-2" aria-hidden="true" />
+          <h2 className="font-display text-[15px] font-semibold text-ink">Contacts</h2>
+          <span className="num rounded-md border border-line bg-raised px-2 py-0.5 text-[11.5px] text-ink-3">
+            {contacts.length}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setAdding((open) => !open)
+            setError('')
+          }}
+          className="btn btn-ghost h-8 px-2.5 text-[12.5px]"
+        >
+          <Plus className="size-3.5" aria-hidden="true" />
+          {adding ? 'Close' : 'Add contact'}
+        </button>
+      </header>
+
+      {adding && (
+        <form onSubmit={submit} className="space-y-3 border-b border-line bg-inset px-5 py-4">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Contact name" htmlFor="new-contact-name">
+              <input
+                id="new-contact-name"
+                className="input h-9"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Priya Sharma"
+                required
+              />
+            </Field>
+            <Field label="Email" htmlFor="new-contact-email">
+              <input
+                id="new-contact-email"
+                type="email"
+                className="input h-9"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="Optional"
+              />
+            </Field>
+            <Field label="Role on deal" htmlFor="new-contact-role">
+              <input
+                id="new-contact-role"
+                className="input h-9"
+                value={role}
+                onChange={(e) => setRole(e.target.value)}
+                placeholder="e.g. Champion"
+              />
+            </Field>
+          </div>
+          {error && (
+            <p role="alert" className="text-[12.5px] font-medium text-bad-ink">
+              {error}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="submit" disabled={busy} className="btn btn-primary h-8 px-3 text-[12.5px]">
+              Save contact
+            </button>
+            {availableExisting.length > 0 && (
+              <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                <span className="text-[11.5px] text-ink-3">Link existing:</span>
+                {availableExisting.slice(0, 4).map((existing) => (
+                  <button
+                    key={existing.id}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => quickLink({ contact_id: existing.id })}
+                    className="rounded-full border border-line-2 bg-panel px-2.5 py-0.5 text-[11.5px] font-medium text-ink-2 transition-colors hover:border-brand-border hover:text-ink"
+                  >
+                    + {existing.name}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </form>
+      )}
+
+      {unrecognizedSpeakers.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-line bg-inset/60 px-5 py-2.5">
+          <span className="text-[12px] text-ink-3">Unlinked speakers in notes:</span>
+          {unrecognizedSpeakers.map((speaker) => (
+            <button
+              key={speaker}
+              type="button"
+              disabled={busy}
+              onClick={() => quickLink({ name: speaker })}
+              aria-label={`Add ${speaker}`}
+              className="inline-flex items-center gap-1 rounded-full border border-brand-border bg-brand-soft px-2.5 py-0.5 text-[12px] font-medium text-brand-2 transition-opacity hover:opacity-85 disabled:opacity-50"
+            >
+              <Plus className="size-3" aria-hidden="true" />
+              {speaker}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {contacts.length === 0 ? (
+        <p className="px-5 py-4 text-[13px] text-ink-3">
+          No contacts linked yet. Link stakeholders to attribute verbatim quotes to who said what.
+        </p>
+      ) : (
+        <ul className="divide-y divide-line/75">
+          {contacts.map((contact) => (
+            <li key={contact.id} className="flex flex-wrap items-center gap-3 px-5 py-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[13.5px] font-semibold text-ink">{contact.name}</span>
+                  {contact.role && <Badge tone="neutral">{contact.role}</Badge>}
+                </div>
+                <p className="mt-0.5 truncate text-[12.5px] text-ink-3">
+                  {[contact.title, contact.email, contact.companyName].filter(Boolean).join(' · ') || 'Linked stakeholder'}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => onUnlink?.(contact.id)}
+                aria-label={`Unlink ${contact.name}`}
+                className="inline-flex items-center gap-1 rounded-md border border-line-2 bg-raised px-2 py-1 text-[11.5px] font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink disabled:opacity-50"
+              >
+                <X className="size-3" aria-hidden="true" />
+                Unlink
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
 export default function DealDetail() {
   const { id } = useParams()
   return <DealWorkspace key={id} id={id} />
@@ -493,15 +792,36 @@ function DealWorkspace({ id }) {
     isDemo,
     mode,
     path,
-    api: { getBrief, generateBriefing, getDeal, updateConcern, updateDeal, updateObjection },
+    api: {
+      getBrief,
+      generateBriefing,
+      getContacts,
+      getDeal,
+      getDealDiff,
+      linkDealContact,
+      unlinkDealContact,
+      updateConcern,
+      updateCommitment,
+      updateDeal,
+      updateObjection,
+    },
   } = useConnection()
   const toast = useToast()
   const location = useLocation()
   const navigate = useNavigate()
   const { status, data: loadedDeal, error, reload } = useAsync(() => getDeal(id), [id, mode])
+  const { data: workspaceContacts = [], reload: reloadWorkspaceContacts } = useAsync(
+    () => (getContacts ? getContacts() : Promise.resolve([])),
+    [id, mode],
+  )
+  const { data: dealDiff = null, reload: reloadDealDiff } = useAsync(
+    () => (getDealDiff ? getDealDiff(id) : Promise.resolve(null)),
+    [id, mode],
+  )
   const [localDeal, setLocalDeal] = useState(null)
   const [editOpen, setEditOpen] = useState(false)
   const [busySignalId, setBusySignalId] = useState(null)
+  const [busyContacts, setBusyContacts] = useState(false)
   const [briefing, setBriefing] = useState({ status: 'idle', data: null, error: null })
   const [highlight, setHighlight] = useState({ id: null, key: 0 })
   const [question, setQuestion] = useState(null)
@@ -521,10 +841,12 @@ function DealWorkspace({ id }) {
         interactions: updated.interactions ?? prev?.interactions ?? [],
         concerns: updated.concerns ?? prev?.concerns ?? [],
         objections: updated.objections ?? prev?.objections ?? [],
+        commitments: updated.commitments ?? prev?.commitments ?? [],
       }))
       toast.push({ title: 'Deal updated', tone: 'success' })
+      reloadDealDiff()
     },
-    [id, updateDeal, toast],
+    [id, updateDeal, toast, reloadDealDiff],
   )
 
   const handleUpdateConcern = useCallback(
@@ -547,6 +869,7 @@ function DealWorkspace({ id }) {
           title: nextStatus === 'open' ? 'Concern reopened' : `Concern ${nextStatus}`,
           tone: 'success',
         })
+        reloadDealDiff()
       } catch (err) {
         toast.push({
           title: 'Could not update concern',
@@ -557,7 +880,7 @@ function DealWorkspace({ id }) {
         setBusySignalId(null)
       }
     },
-    [id, updateConcern, toast],
+    [id, updateConcern, toast, reloadDealDiff],
   )
 
   const handleUpdateObjection = useCallback(
@@ -580,6 +903,7 @@ function DealWorkspace({ id }) {
           title: nextStatus === 'open' ? 'Objection reopened' : `Objection ${nextStatus}`,
           tone: 'success',
         })
+        reloadDealDiff()
       } catch (err) {
         toast.push({
           title: 'Could not update objection',
@@ -590,7 +914,41 @@ function DealWorkspace({ id }) {
         setBusySignalId(null)
       }
     },
-    [id, updateObjection, toast],
+    [id, updateObjection, toast, reloadDealDiff],
+  )
+
+  const handleUpdateCommitment = useCallback(
+    async (commitmentId, nextStatus) => {
+      setBusySignalId(commitmentId)
+      try {
+        const updated = await updateCommitment(id, commitmentId, { status: nextStatus })
+        setLocalDeal((prev) => {
+          if (!prev) return prev
+          const commitments = (prev.commitments ?? []).map((item) =>
+            item.id === commitmentId ? { ...item, ...updated, status: updated.status ?? nextStatus } : item,
+          )
+          return {
+            ...prev,
+            commitments,
+            openCommitments: commitments.filter((c) => c.status === 'open').length,
+          }
+        })
+        toast.push({
+          title: nextStatus === 'open' ? 'Commitment reopened' : `Commitment ${nextStatus}`,
+          tone: 'success',
+        })
+        reloadDealDiff()
+      } catch (err) {
+        toast.push({
+          title: 'Could not update commitment',
+          description: err?.message || 'Please try again.',
+          tone: 'error',
+        })
+      } finally {
+        setBusySignalId(null)
+      }
+    },
+    [id, updateCommitment, toast, reloadDealDiff],
   )
 
   const loadBrief = useCallback(async () => {
@@ -602,6 +960,43 @@ function DealWorkspace({ id }) {
       setBriefing((b) => ({ status: b.data ? 'success' : 'error', data: b.data, error: err }))
     }
   }, [id, getBrief])
+
+  const handleLinkContact = useCallback(
+    async (payload) => {
+      setBusyContacts(true)
+      try {
+        await linkDealContact(id, payload)
+        toast.push({ title: 'Contact linked', tone: 'success' })
+        reload()
+        reloadWorkspaceContacts()
+        loadBrief()
+      } finally {
+        setBusyContacts(false)
+      }
+    },
+    [id, linkDealContact, toast, reload, reloadWorkspaceContacts, loadBrief],
+  )
+
+  const handleUnlinkContact = useCallback(
+    async (contactId) => {
+      setBusyContacts(true)
+      try {
+        await unlinkDealContact(id, contactId)
+        toast.push({ title: 'Contact unlinked', tone: 'success' })
+        reload()
+        loadBrief()
+      } catch (err) {
+        toast.push({
+          title: 'Could not unlink contact',
+          description: err?.message || 'Please try again.',
+          tone: 'error',
+        })
+      } finally {
+        setBusyContacts(false)
+      }
+    },
+    [id, unlinkDealContact, toast, reload, loadBrief],
+  )
 
   useEffect(() => {
     let active = true
@@ -673,11 +1068,12 @@ function DealWorkspace({ id }) {
     (saved) => {
       reload()
       loadBrief()
+      reloadDealDiff()
       if (saved?.id) {
         setTimeout(() => setHighlight({ id: saved.id, key: Date.now() }), 350)
       }
     },
-    [reload, loadBrief],
+    [reload, loadBrief, reloadDealDiff],
   )
 
   if (status === 'error' && error?.status === 404) {
@@ -899,6 +1295,7 @@ function DealWorkspace({ id }) {
               deal={{ ...deal, interactions }}
               interactions={interactions}
               briefing={briefing.data}
+              diff={dealDiff}
               status={briefing.status}
               error={briefing.error}
               onGenerate={generate}
@@ -917,6 +1314,23 @@ function DealWorkspace({ id }) {
               onDismissHighlight={() => setHighlight({ id: null, key: 0 })}
             />
           </div>
+
+          <ContactsCard
+            contacts={deal.contacts ?? []}
+            unrecognizedSpeakers={deal.unrecognizedSpeakers ?? []}
+            workspaceContacts={workspaceContacts ?? []}
+            busy={busyContacts}
+            onLink={handleLinkContact}
+            onUnlink={handleUnlinkContact}
+          />
+
+          <CommitmentsCard
+            commitments={deal.commitments ?? []}
+            interactionMap={interactionMap}
+            onCite={cite}
+            onUpdateStatus={handleUpdateCommitment}
+            busyId={busySignalId}
+          />
 
           <div className="grid gap-4 md:grid-cols-2">
             <ConcernsCard

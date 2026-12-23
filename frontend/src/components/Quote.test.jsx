@@ -106,4 +106,31 @@ describe('Customer Quote component and source Interaction viewer', () => {
     const mark = screen.getByRole('dialog', { name: 'Source interaction' }).querySelector('mark[data-highlighted="true"]')
     expect(mark).toHaveTextContent('Sandeep said we cannot begin legal review')
   })
+
+  it('shows speaker contactName only when explicitly provided and falls back to type and date otherwise', () => {
+    const { rerender } = render(
+      <InteractionViewerProvider>
+        <Quote
+          quote="Security review is blocked."
+          interaction={INTERACTION}
+          contactName="Priya Sharma"
+        />
+      </InteractionViewerProvider>,
+    )
+
+    expect(screen.getByRole('button')).toHaveTextContent(/Priya Sharma · Call · 12 Dec/)
+
+    rerender(
+      <InteractionViewerProvider>
+        <Quote
+          quote="Security review is blocked."
+          interaction={INTERACTION}
+        />
+      </InteractionViewerProvider>,
+    )
+
+    const unattributed = screen.getByRole('button')
+    expect(unattributed).not.toHaveTextContent('Priya Sharma')
+    expect(unattributed).toHaveTextContent(/Call · 12 Dec/)
+  })
 })

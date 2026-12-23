@@ -40,10 +40,15 @@ export function splitAroundQuote(content, quote) {
   }
 }
 
+const LONG_VIEWER_CHARS = 4000
+const VIEWER_CONTEXT_CHARS = 1500
+
 function SourceInteractionDialog({ state, onClose }) {
   const markRef = useRef(null)
+  const [expandedKey, setExpandedKey] = useState(null)
   const interaction = state?.interaction ?? null
   const quote = state?.quote ?? ''
+  const showFull = expandedKey === state?.key
 
   useEffect(() => {
     if (!state) return
@@ -69,7 +74,19 @@ function SourceInteractionDialog({ state, onClose }) {
 
   if (!state || !interaction) return null
 
-  const parts = splitAroundQuote(interaction.content, quote)
+  const fullContent = interaction.content || ''
+  const isLong = fullContent.length > LONG_VIEWER_CHARS
+  const parts = splitAroundQuote(fullContent, quote)
+  const windowBefore =
+    !showFull && isLong && parts.found && parts.before.length > VIEWER_CONTEXT_CHARS
+      ? `…${parts.before.slice(-VIEWER_CONTEXT_CHARS)}`
+      : parts.before
+  const windowAfter =
+    !showFull && isLong && parts.found && parts.after.length > VIEWER_CONTEXT_CHARS
+      ? `${parts.after.slice(0, VIEWER_CONTEXT_CHARS)}…`
+      : parts.after
+  const plainDisplay =
+    !showFull && isLong ? `${fullContent.slice(0, VIEWER_CONTEXT_CHARS).trimEnd()}…` : fullContent
 
   return (
     <div
@@ -127,7 +144,7 @@ function SourceInteractionDialog({ state, onClose }) {
           <p className="text-[14.5px] leading-[1.75] whitespace-pre-line text-ink">
             {parts.found ? (
               <>
-                {parts.before}
+                {windowBefore}
                 <mark
                   ref={markRef}
                   data-highlighted="true"
@@ -135,12 +152,21 @@ function SourceInteractionDialog({ state, onClose }) {
                 >
                   {parts.match}
                 </mark>
-                {parts.after}
+                {windowAfter}
               </>
             ) : (
-              interaction.content
+              plainDisplay
             )}
           </p>
+          {isLong && (
+            <button
+              type="button"
+              onClick={() => setExpandedKey((prev) => (prev === state?.key ? null : state?.key))}
+              className="mt-3 text-[12.5px] font-medium text-brand-2 hover:underline"
+            >
+              {showFull ? 'Collapse transcript' : 'Show full transcript'}
+            </button>
+          )}
         </div>
 
         <footer className="flex items-center justify-between gap-3 border-t border-line bg-inset px-4 py-3 sm:px-6">
@@ -194,6 +220,7 @@ export function Quote({
   quote,
   interactionId,
   interaction,
+  contactName,
   type,
   date,
   onClick,
@@ -205,7 +232,10 @@ export function Quote({
 
   const resolvedType = interaction?.type || type || 'note'
   const resolvedDate = interaction?.date || date || null
-  const metaParts = [interactionLabel(resolvedType)]
+  const speaker = String(contactName ?? '').trim()
+  const metaParts = []
+  if (speaker) metaParts.push(speaker)
+  metaParts.push(interactionLabel(resolvedType))
   if (resolvedDate) metaParts.push(formatDateShort(resolvedDate))
   const metaLabel = metaParts.filter(Boolean).join(' · ')
   const clickable = Boolean(interaction || onClick)

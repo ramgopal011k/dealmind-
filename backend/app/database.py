@@ -5,7 +5,7 @@ from typing import Annotated
 from uuid import UUID, uuid4
 
 from fastapi import Depends, Request
-from sqlalchemy import create_engine, event, func, insert, or_, select, update
+from sqlalchemy import create_engine, delete, event, func, insert, or_, select, update
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import IntegrityError
 
@@ -13,6 +13,11 @@ from .auth import AccountDependency, VerifiedUser
 from .config import BACKEND_DIR, Settings
 from .schema_v2 import workspace_schema
 from .schemas.account import Account
+from .schemas.commitment import CommitmentRecord, CommitmentStatus, CommitmentUpdate
+from .schemas.contact import (
+    Contact, ContactCreate, ContactUpdate, DealContact, DealContactLink,
+    normalize_email, normalize_text,
+)
 from .schemas.deal import Deal, DealCreate, DealUpdate, utc_timestamp
 from .schemas.interaction import Interaction, InteractionCreate, MemorySyncStatus
 from .schemas.portfolio import RecentInteraction
@@ -21,6 +26,14 @@ from .schemas.signal import ConcernRecord, ConcernUpdate, ObjectionRecord, Objec
 
 class InvalidOwnerError(ValueError):
     """Raised when an owner_id does not belong to the active workspace."""
+
+
+class InvalidContactError(ValueError):
+    """Raised when a contact_id does not belong to the active workspace."""
+
+
+class DuplicateContactEmailError(ValueError):
+    """Raised when updating a contact's email would collide with another contact in the workspace."""
 
 
 @dataclass(frozen=True)
@@ -50,7 +63,11 @@ class Database:
             event.listen(self.engine, "connect", self._enable_foreign_keys)
 
         self.metadata = workspace_schema(
-            self.schema, auth_foreign_key=bool(self.schema), include_signals=True
+            self.schema,
+            auth_foreign_key=bool(self.schema),
+            include_signals=True,
+            include_contacts=True,
+            include_commitments=True,
         )
         prefix = f"{self.schema}." if self.schema else ""
         self.workspaces = self.metadata.tables[f"{prefix}workspaces"]
@@ -63,6 +80,9 @@ class Database:
         self.briefs = self.metadata.tables[f"{prefix}briefs"]
         self.ai_usage = self.metadata.tables[f"{prefix}ai_usage"]
         self.deal_events = self.metadata.tables[f"{prefix}deal_events"]
+        self.contacts = self.metadata.tables[f"{prefix}contacts"]
+        self.deal_contacts = self.metadata.tables[f"{prefix}deal_contacts"]
+        self.commitments = self.metadata.tables[f"{prefix}commitments"]
 
     @staticmethod
     def _enable_foreign_keys(connection, _record):
@@ -87,7 +107,7 @@ class Database:
             ).mappings().one_or_none()
             return Account.model_validate(row) if row is not None else None
 
-    def provision_account(self, user: VerifiedUser) -> Account | None:
+    def provision_account(self, user: VerifiedUser, *, timezone: str = "UTC") -> Account | None:
         if not user.email or "@" not in user.email:
             return None
         email = user.email.strip()[:320]
@@ -107,7 +127,7 @@ class Database:
         try:
             with self.engine.begin() as connection:
                 connection.execute(insert(self.workspaces).values(
-                    id=workspace_id, name=workspace_name, timezone="UTC", created_at=now,
+                    id=workspace_id, name=workspace_name, timezone=timezone, created_at=now,
                 ))
                 connection.execute(insert(self.profiles).values(
                     id=user.id,
@@ -125,7 +145,7 @@ class Database:
             id=user.id,
             workspace_id=workspace_id,
             workspace_name=workspace_name,
-            workspace_timezone="UTC",
+            workspace_timezone=timezone,
             email=email,
             full_name=full_name,
             role="owner",
@@ -155,6 +175,7 @@ class WorkspaceDatabase:
     def __init__(self, database: Database, workspace_id: UUID):
         self.workspace_id = workspace_id
         self.engine = database.engine
+        self.workspaces = database.workspaces
         self.profiles = database.profiles
         self.deals = database.deals
         self.interactions = database.interactions
@@ -164,6 +185,26 @@ class WorkspaceDatabase:
         self.briefs = database.briefs
         self.ai_usage = database.ai_usage
         self.deal_events = database.deal_events
+        self.contacts = database.contacts
+        self.deal_contacts = database.deal_contacts
+        self.commitments = database.commitments
+
+    def get_workspace_timezone(self) -> str:
+        with self.engine.connect() as connection:
+            tz = connection.scalar(
+                select(self.workspaces.c.timezone).where(self.workspaces.c.id == self.workspace_id)
+            )
+        return tz or "UTC"
+
+    def list_workspace_member_names(self) -> list[str]:
+        with self.engine.connect() as connection:
+            rows = connection.scalars(
+                select(self.profiles.c.full_name).where(
+                    self.profiles.c.workspace_id == self.workspace_id,
+                    self.profiles.c.active.is_(True),
+                )
+            ).all()
+        return list(rows)
 
     def _deal_query(self):
         return (
@@ -378,6 +419,44 @@ class WorkspaceDatabase:
             )
             return {status: int(count) for status, count in rows}
 
+    def get_brief_generated_at(self, deal_id: UUID) -> datetime | None:
+        with self.engine.connect() as connection:
+            return connection.scalar(
+                select(self.briefs.c.generated_at).where(
+                    self.briefs.c.workspace_id == self.workspace_id,
+                    self.briefs.c.deal_id == deal_id,
+                )
+            )
+
+    def create_transcript_interaction(
+        self,
+        deal_id: UUID,
+        *,
+        interaction_type: str,
+        title: str,
+        content: str,
+        memory_sync_status: MemorySyncStatus,
+        date: datetime | None = None,
+    ) -> Interaction:
+        now = datetime.now(UTC)
+        with self.engine.begin() as connection:
+            row = connection.execute(
+                insert(self.interactions)
+                .values(
+                    id=uuid4(),
+                    workspace_id=self.workspace_id,
+                    deal_id=deal_id,
+                    interaction_type=interaction_type,
+                    title=title,
+                    content=content,
+                    timestamp=date or now,
+                    created_at=now,
+                    memory_sync_status=memory_sync_status,
+                )
+                .returning(self.interactions)
+            ).mappings().one()
+            return Interaction.model_validate(row)
+
     def create_interaction(
         self, deal_id: UUID, interaction: InteractionCreate, memory_sync_status: MemorySyncStatus
     ) -> Interaction:
@@ -482,6 +561,375 @@ class WorkspaceDatabase:
         self, deal_id: UUID, objection_id: UUID, changes: ObjectionUpdate
     ) -> ObjectionRecord | None:
         return self._update_signal(self.objections, ObjectionRecord, deal_id, objection_id, changes)
+
+    def _commitment_query(self):
+        return (
+            select(
+                self.commitments,
+                self.profiles.c.full_name.label("owner_name"),
+                self.contacts.c.name.label("contact_name"),
+            )
+            .outerjoin(
+                self.profiles,
+                (self.commitments.c.owner_id == self.profiles.c.id)
+                & (self.commitments.c.workspace_id == self.profiles.c.workspace_id),
+            )
+            .outerjoin(
+                self.contacts,
+                (self.commitments.c.contact_id == self.contacts.c.id)
+                & (self.commitments.c.workspace_id == self.contacts.c.workspace_id),
+            )
+            .where(self.commitments.c.workspace_id == self.workspace_id)
+        )
+
+    def list_commitments(
+        self, deal_id: UUID | None = None, status: CommitmentStatus | None = None
+    ) -> list[CommitmentRecord]:
+        query = self._commitment_query()
+        if deal_id is not None:
+            query = query.where(self.commitments.c.deal_id == deal_id)
+        if status is not None:
+            query = query.where(self.commitments.c.status == status)
+        with self.engine.connect() as connection:
+            rows = connection.execute(
+                query.order_by(
+                    self.commitments.c.due_date.is_(None),
+                    self.commitments.c.due_date.asc(),
+                    self.commitments.c.created_at.desc(),
+                    self.commitments.c.id.asc(),
+                )
+            )
+            return [CommitmentRecord.model_validate(row) for row in rows.mappings()]
+
+    def update_commitment(
+        self, deal_id: UUID, commitment_id: UUID, changes: CommitmentUpdate
+    ) -> CommitmentRecord | None:
+        values = changes.model_dump(exclude_unset=True)
+        with self.engine.begin() as connection:
+            existing = connection.execute(
+                self._commitment_query().where(
+                    self.commitments.c.deal_id == deal_id,
+                    self.commitments.c.id == commitment_id,
+                )
+            ).mappings().one_or_none()
+            if existing is None:
+                return None
+            owner_name = existing["owner_name"]
+            if "owner_id" in values:
+                owner_id = values["owner_id"]
+                if owner_id is None:
+                    owner_name = None
+                else:
+                    owner_name = connection.scalar(
+                        select(self.profiles.c.full_name).where(
+                            self.profiles.c.workspace_id == self.workspace_id,
+                            self.profiles.c.id == owner_id,
+                        )
+                    )
+                    if owner_name is None:
+                        raise InvalidOwnerError("Owner must belong to this workspace")
+            contact_name = existing["contact_name"]
+            if "contact_id" in values:
+                contact_id = values["contact_id"]
+                if contact_id is None:
+                    contact_name = None
+                else:
+                    contact_name = connection.scalar(
+                        select(self.contacts.c.name).where(
+                            self.contacts.c.workspace_id == self.workspace_id,
+                            self.contacts.c.id == contact_id,
+                        )
+                    )
+                    if contact_name is None:
+                        raise InvalidContactError("Contact must belong to this workspace")
+            if not values:
+                return CommitmentRecord.model_validate(existing)
+            values["updated_at"] = datetime.now(UTC)
+            row = connection.execute(
+                update(self.commitments)
+                .where(
+                    self.commitments.c.workspace_id == self.workspace_id,
+                    self.commitments.c.deal_id == deal_id,
+                    self.commitments.c.id == commitment_id,
+                )
+                .values(**values)
+                .returning(self.commitments)
+            ).mappings().one()
+            return CommitmentRecord.model_validate(
+                {**row, "owner_name": owner_name, "contact_name": contact_name}
+            )
+
+    def _find_dedup_contact(
+        self,
+        connection,
+        *,
+        email: str | None,
+        normalized_name: str | None,
+        normalized_company: str | None,
+    ):
+        if email:
+            existing = connection.execute(
+                select(self.contacts).where(
+                    self.contacts.c.workspace_id == self.workspace_id,
+                    self.contacts.c.email == email,
+                )
+            ).mappings().one_or_none()
+            if existing is not None:
+                return existing
+            return None
+        if normalized_name and normalized_company:
+            return connection.execute(
+                select(self.contacts)
+                .where(
+                    self.contacts.c.workspace_id == self.workspace_id,
+                    self.contacts.c.normalized_name == normalized_name,
+                    self.contacts.c.normalized_company == normalized_company,
+                )
+                .order_by(self.contacts.c.created_at.asc(), self.contacts.c.id.asc())
+                .limit(1)
+            ).mappings().one_or_none()
+        return None
+
+    def list_contacts(
+        self, search: str = "", company_name: str | None = None
+    ) -> list[Contact]:
+        query = select(self.contacts).where(self.contacts.c.workspace_id == self.workspace_id)
+        term = search.strip().casefold()
+        if term:
+            escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            pattern = f"%{escaped}%"
+            query = query.where(
+                or_(
+                    self.contacts.c.normalized_name.like(pattern, escape="\\"),
+                    func.lower(func.coalesce(self.contacts.c.email, "")).like(pattern, escape="\\"),
+                    func.lower(func.coalesce(self.contacts.c.company_name, "")).like(pattern, escape="\\"),
+                )
+            )
+        if company_name:
+            norm_company = normalize_text(company_name)
+            if norm_company:
+                query = query.where(self.contacts.c.normalized_company == norm_company)
+        with self.engine.connect() as connection:
+            rows = connection.execute(
+                query.order_by(self.contacts.c.normalized_name.asc(), self.contacts.c.id.asc())
+            )
+            return [Contact.model_validate(row) for row in rows.mappings()]
+
+    def find_or_create_contact(self, payload: ContactCreate) -> Contact:
+        now = datetime.now(UTC)
+        email = normalize_email(payload.email)
+        norm_name = normalize_text(payload.name) or payload.name.casefold()
+        norm_company = normalize_text(payload.company_name)
+        with self.engine.begin() as connection:
+            existing = self._find_dedup_contact(
+                connection,
+                email=email,
+                normalized_name=norm_name,
+                normalized_company=norm_company,
+            )
+            if existing is not None:
+                return Contact.model_validate(existing)
+            try:
+                with connection.begin_nested():
+                    row = connection.execute(
+                        insert(self.contacts)
+                        .values(
+                            id=uuid4(),
+                            workspace_id=self.workspace_id,
+                            name=payload.name,
+                            normalized_name=norm_name,
+                            email=email,
+                            company_name=payload.company_name,
+                            normalized_company=norm_company,
+                            title=payload.title,
+                            phone=payload.phone,
+                            created_at=now,
+                            updated_at=now,
+                        )
+                        .returning(self.contacts)
+                    ).mappings().one()
+                return Contact.model_validate(row)
+            except IntegrityError:
+                existing = self._find_dedup_contact(
+                    connection,
+                    email=email,
+                    normalized_name=norm_name,
+                    normalized_company=norm_company,
+                )
+                if existing is None:
+                    raise
+                return Contact.model_validate(existing)
+
+    def update_contact(self, contact_id: UUID, changes: ContactUpdate) -> Contact | None:
+        updates = changes.model_dump(exclude_unset=True)
+        with self.engine.begin() as connection:
+            existing = connection.execute(
+                select(self.contacts).where(
+                    self.contacts.c.workspace_id == self.workspace_id,
+                    self.contacts.c.id == contact_id,
+                )
+            ).mappings().one_or_none()
+            if existing is None:
+                return None
+            if not updates:
+                return Contact.model_validate(existing)
+            if "name" in updates:
+                updates["normalized_name"] = normalize_text(updates["name"]) or updates["name"].casefold()
+            if "company_name" in updates:
+                updates["normalized_company"] = normalize_text(updates["company_name"])
+            if "email" in updates:
+                updates["email"] = normalize_email(updates["email"])
+                if updates["email"] is not None:
+                    collision = connection.scalar(
+                        select(self.contacts.c.id).where(
+                            self.contacts.c.workspace_id == self.workspace_id,
+                            self.contacts.c.email == updates["email"],
+                            self.contacts.c.id != contact_id,
+                        )
+                    )
+                    if collision is not None:
+                        raise DuplicateContactEmailError("Email already in use")
+            updates["updated_at"] = datetime.now(UTC)
+            try:
+                row = connection.execute(
+                    update(self.contacts)
+                    .where(
+                        self.contacts.c.workspace_id == self.workspace_id,
+                        self.contacts.c.id == contact_id,
+                    )
+                    .values(**updates)
+                    .returning(self.contacts)
+                ).mappings().one()
+            except IntegrityError as exc:
+                raise DuplicateContactEmailError("Email already in use") from exc
+            return Contact.model_validate(row)
+
+    def list_deal_contacts(self, deal_id: UUID) -> list[DealContact]:
+        with self.engine.connect() as connection:
+            rows = connection.execute(
+                select(
+                    self.contacts,
+                    self.deal_contacts.c.role.label("role"),
+                    self.deal_contacts.c.created_at.label("linked_at"),
+                )
+                .join(
+                    self.deal_contacts,
+                    (self.contacts.c.id == self.deal_contacts.c.contact_id)
+                    & (self.contacts.c.workspace_id == self.deal_contacts.c.workspace_id),
+                )
+                .where(
+                    self.deal_contacts.c.workspace_id == self.workspace_id,
+                    self.deal_contacts.c.deal_id == deal_id,
+                )
+                .order_by(self.deal_contacts.c.created_at.asc(), self.contacts.c.id.asc())
+            )
+            return [DealContact.model_validate(row) for row in rows.mappings()]
+
+    def link_contact_to_deal(self, deal: Deal, payload: DealContactLink) -> DealContact | None:
+        now = datetime.now(UTC)
+        with self.engine.begin() as connection:
+            if payload.contact_id is not None:
+                contact_row = connection.execute(
+                    select(self.contacts).where(
+                        self.contacts.c.workspace_id == self.workspace_id,
+                        self.contacts.c.id == payload.contact_id,
+                    )
+                ).mappings().one_or_none()
+                if contact_row is None:
+                    return None
+            else:
+                email = normalize_email(payload.email)
+                company_name = payload.company_name if payload.company_name is not None else deal.company_name
+                norm_name = normalize_text(payload.name) or payload.name.casefold()
+                norm_company = normalize_text(company_name)
+                contact_row = self._find_dedup_contact(
+                    connection,
+                    email=email,
+                    normalized_name=norm_name,
+                    normalized_company=norm_company,
+                )
+                if contact_row is None:
+                    try:
+                        with connection.begin_nested():
+                            contact_row = connection.execute(
+                                insert(self.contacts)
+                                .values(
+                                    id=uuid4(),
+                                    workspace_id=self.workspace_id,
+                                    name=payload.name,
+                                    normalized_name=norm_name,
+                                    email=email,
+                                    company_name=company_name,
+                                    normalized_company=norm_company,
+                                    title=payload.title,
+                                    phone=payload.phone,
+                                    created_at=now,
+                                    updated_at=now,
+                                )
+                                .returning(self.contacts)
+                            ).mappings().one()
+                    except IntegrityError:
+                        contact_row = self._find_dedup_contact(
+                            connection,
+                            email=email,
+                            normalized_name=norm_name,
+                            normalized_company=norm_company,
+                        )
+                        if contact_row is None:
+                            raise
+
+            existing_link = connection.execute(
+                select(self.deal_contacts).where(
+                    self.deal_contacts.c.workspace_id == self.workspace_id,
+                    self.deal_contacts.c.deal_id == deal.id,
+                    self.deal_contacts.c.contact_id == contact_row["id"],
+                )
+            ).mappings().one_or_none()
+            if existing_link is not None:
+                if payload.role is not None and payload.role != existing_link["role"]:
+                    existing_link = connection.execute(
+                        update(self.deal_contacts)
+                        .where(
+                            self.deal_contacts.c.workspace_id == self.workspace_id,
+                            self.deal_contacts.c.deal_id == deal.id,
+                            self.deal_contacts.c.contact_id == contact_row["id"],
+                        )
+                        .values(role=payload.role)
+                        .returning(self.deal_contacts)
+                    ).mappings().one()
+                return DealContact.model_validate({
+                    **contact_row,
+                    "role": existing_link["role"],
+                    "linked_at": existing_link["created_at"],
+                })
+
+            link_row = connection.execute(
+                insert(self.deal_contacts)
+                .values(
+                    workspace_id=self.workspace_id,
+                    deal_id=deal.id,
+                    contact_id=contact_row["id"],
+                    role=payload.role,
+                    created_at=now,
+                )
+                .returning(self.deal_contacts)
+            ).mappings().one()
+            return DealContact.model_validate({
+                **contact_row,
+                "role": link_row["role"],
+                "linked_at": link_row["created_at"],
+            })
+
+    def unlink_contact_from_deal(self, deal_id: UUID, contact_id: UUID) -> bool:
+        with self.engine.begin() as connection:
+            result = connection.execute(
+                delete(self.deal_contacts).where(
+                    self.deal_contacts.c.workspace_id == self.workspace_id,
+                    self.deal_contacts.c.deal_id == deal_id,
+                    self.deal_contacts.c.contact_id == contact_id,
+                )
+            )
+            return bool(result.rowcount)
 
     def get_memory_bank(self, deal_id: UUID) -> str | None:
         with self.engine.connect() as connection:

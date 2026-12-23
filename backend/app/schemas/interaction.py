@@ -6,6 +6,7 @@ from pydantic import (
     AliasChoices, AwareDatetime, BaseModel, ConfigDict, Field, computed_field, field_validator,
 )
 
+from ..services.transcript_service import MAX_TRANSCRIPT_BYTES
 from .deal import utc_timestamp
 
 
@@ -33,6 +34,7 @@ class Interaction(InteractionFields):
 
     id: UUID
     deal_id: UUID
+    content: str = Field(min_length=1, max_length=MAX_TRANSCRIPT_BYTES)
     timestamp: datetime
     memory_sync_status: MemorySyncStatus
     legacy_id: int | None = Field(default=None, exclude=True)
