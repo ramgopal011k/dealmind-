@@ -429,6 +429,30 @@ def test_speaker_aware_direction_for_linked_contact_member_and_unrecognized():
     assert found_note[0].direction == "ours"
 
 
+def test_external_role_labels_customer_client_prospect_are_theirs():
+    now = datetime(2026, 5, 11, 10, 0, tzinfo=UTC)
+    for content, expected_quote in (
+        ("Customer: I will send the redlines tomorrow.", "Customer: I will send the redlines tomorrow"),
+        ("Client: We will approve the budget by 2026-05-20.", "Client: We will approve the budget by 2026-05-20"),
+        ("Prospect: I will share the security questionnaire tomorrow.", "Prospect: I will share the security questionnaire tomorrow"),
+        ("Customer: Thanks. I will send the MSA tomorrow.", "I will send the MSA tomorrow"),
+    ):
+        interaction = Interaction(
+            id=UUID(int=910),
+            deal_id=UUID(int=911),
+            interaction_type="call",
+            title="Role label",
+            content=content,
+            timestamp=now,
+            created_at=now,
+            memory_sync_status="not_configured",
+        )
+        found = extract_interaction_commitments(interaction, workspace_timezone="UTC")
+        assert len(found) == 1, f"Expected 1 for {content}"
+        assert found[0].direction == "theirs", f"Expected theirs for {content}"
+        assert found[0].quote == expected_quote
+
+
 def test_speaker_label_applies_across_sentences_in_turn():
     now = datetime(2026, 5, 11, 10, 0, tzinfo=UTC)
     priya = DealContact(

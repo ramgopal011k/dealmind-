@@ -97,4 +97,36 @@ describe('Ticket 14: Transcript upload and What Changed diff', () => {
     await user.click(toggle)
     expect(screen.getByText('First meeting — no previous baseline yet.')).toBeInTheDocument()
   })
+
+  it('collapses long transcripts by default in the timeline and expands on click', async () => {
+    const user = userEvent.setup()
+    const tailMarker = 'UNIQUE_END_OF_LONG_TRANSCRIPT_MARKER'
+    const longContent = `${'Alice: Routine status update on rollout.\n'.repeat(200)}${tailMarker}`
+
+    renderWithProviders(
+      <Timeline
+        dealId="deal-1"
+        interactions={[
+          {
+            id: 'int-long',
+            dealId: 'deal-1',
+            type: 'call',
+            date: '2026-05-10T10:00:00Z',
+            title: 'Long discovery call',
+            content: longContent,
+            memoryStatus: 'synced',
+          },
+        ]}
+      />,
+    )
+
+    // Collapsed by default: tail marker is not rendered directly
+    expect(screen.queryByText(new RegExp(tailMarker))).not.toBeInTheDocument()
+    const expandBtn = screen.getByRole('button', { name: /show full transcript/i })
+    await user.click(expandBtn)
+    expect(screen.getByText(new RegExp(tailMarker))).toBeInTheDocument()
+    const collapseBtn = screen.getByRole('button', { name: /collapse transcript/i })
+    await user.click(collapseBtn)
+    expect(screen.queryByText(new RegExp(tailMarker))).not.toBeInTheDocument()
+  })
 })

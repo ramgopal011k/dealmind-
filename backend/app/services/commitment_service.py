@@ -22,6 +22,7 @@ SPEAKER_PREFIX = re.compile(
     r"^\s*(?P<label>[A-Za-z][A-Za-z0-9 .'\-]{0,40}?)(?:\s*\((?P<tag>[^)]{0,40})\))?\s*:\s*(?P<body>.*)$"
 )
 EXTERNAL_SPEAKER_TAG = re.compile(r"\b(?:customer|client|prospect)\b", re.I)
+EXTERNAL_SPEAKER_LABEL = re.compile(r"^(?:customer|client|prospect)$", re.I)
 DETAIL_MAX_LENGTH = 1000
 
 # Ambiguous timing phrases that must leave due_date = None.
@@ -309,6 +310,8 @@ def _resolve_speaker_direction(
     if not label:
         return "ours"
     if tag and EXTERNAL_SPEAKER_TAG.search(tag):
+        return "theirs"
+    if EXTERNAL_SPEAKER_LABEL.match(normalize_text(label) or ""):
         return "theirs"
     if deal_contacts and _match_contact(label, deal_contacts) is not None:
         return "theirs"

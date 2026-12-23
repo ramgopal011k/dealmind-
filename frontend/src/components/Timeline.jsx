@@ -56,6 +56,50 @@ function MemoryStatus({ status }) {
 }
 
 const MAX_TRANSCRIPT_BYTES = 256 * 1024
+const LONG_INTERACTION_CHARS = 1500
+const PREVIEW_CHARS = 320
+
+function formatByteSize(text) {
+  const kb = Math.max(1, Math.round(new TextEncoder().encode(text).length / 1024))
+  return `${kb} KB`
+}
+
+function InteractionBody({ content }) {
+  const [expanded, setExpanded] = useState(false)
+  const isLong = (content?.length ?? 0) > LONG_INTERACTION_CHARS
+
+  if (!isLong) {
+    return (
+      <p className="mt-2.5 text-[13.5px] leading-[1.65] whitespace-pre-line text-ink-2">
+        {content}
+      </p>
+    )
+  }
+
+  return (
+    <div className="mt-2.5">
+      {expanded ? (
+        <div className="max-h-[420px] overflow-y-auto rounded-lg border border-line bg-panel/60 px-3 py-2.5">
+          <p className="text-[13.5px] leading-[1.65] whitespace-pre-line text-ink-2">{content}</p>
+        </div>
+      ) : (
+        <p className="text-[13.5px] leading-[1.65] whitespace-pre-line text-ink-2">
+          {content.slice(0, PREVIEW_CHARS).trimEnd()}…
+        </p>
+      )}
+      <button
+        type="button"
+        onClick={() => setExpanded((prev) => !prev)}
+        aria-expanded={expanded}
+        className="mt-2 text-[12.5px] font-medium text-brand-2 hover:underline"
+      >
+        {expanded
+          ? 'Collapse transcript'
+          : `Show full transcript (${formatByteSize(content)})`}
+      </button>
+    </div>
+  )
+}
 
 function Composer({ dealId, onSaved }) {
   const { api: { addInteraction, uploadTranscript } } = useConnection()
@@ -317,7 +361,7 @@ export default function Timeline({
                     </div>
                   )}
 
-                  <p className="mt-2.5 text-[13.5px] leading-[1.65] whitespace-pre-line text-ink-2">{item.content}</p>
+                  <InteractionBody content={item.content} />
 
                   <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-line/75 pt-2.5">
                     <MemoryStatus status={item.memoryStatus} />

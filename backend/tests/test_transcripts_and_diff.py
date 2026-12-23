@@ -211,3 +211,91 @@ def test_what_changed_diff_workspace_isolation(settings):
             data={"interaction_type": "call"},
         )
         assert resp.status_code == 404
+
+
+def test_upload_transcript_over_10000_chars_succeeds_while_typed_note_keeps_10000_limit(client):
+    deal = post_deal(client, company_name="Long Transcript Co")
+    line = "Alice: Discussing onboarding timeline and rollout checklist details."
+    content = "\n".join([line] * 250)  # ~17,000 chars > 10,000 limit
+    assert len(content) > 10_000
+    assert len(content.encode("utf-8")) < MAX_TRANSCRIPT_BYTES
+
+    # Typed manual note still enforces the 10,000-character limit
+    note_resp = client.post(
+        f"/api/deals/{deal['id']}/notes",
+        json={"interaction_type": "note", "title": "Manual note", "content": content},
+    )
+    assert note_resp.status_code == 422
+
+    # Transcript upload succeeds up to 256 KB
+    tr_resp = client.post(
+        f"/api/deals/{deal['id']}/transcripts",
+        files={"file": ("long_call.txt", content.encode("utf-8"), "text/plain")},
+        data={"interaction_type": "call", "title": "Long discovery call"},
+    )
+    assert tr_resp.status_code == 201, tr_resp.text
+    assert tr_resp.json()["content"] == content
+
+
+def test_end_to_end_60kb_plus_transcript_all_surfaces_work(client, monkeypatch):
+    from app.schemas.ai import Answer
+
+    deal = post_deal(client, company_name="Enterprise Co", stage="Discovery", deal_value=200000)
+    filler = "Routine discussion about calendar slots, sandbox logins, and slide formatting."
+    concern_line = "Security review is still pending before rollout."
+    commitment_line = "Customer: I will send the signed MSA by 2026-05-20."
+    transcript = "\n".join([filler] * 420 + [concern_line, commitment_line] + [filler] * 420)
+    assert len(transcript.encode("utf-8")) > 60_000
+    assert len(transcript.encode("utf-8")) < MAX_TRANSCRIPT_BYTES
+
+    upload_resp = client.post(
+        f"/api/deals/{deal['id']}/transcripts",
+        files={"file": ("enterprise.txt", transcript.encode("utf-8"), "text/plain")},
+        data={"interaction_type": "call", "title": "Enterprise discovery"},
+    )
+    assert upload_resp.status_code == 201, upload_resp.text
+    tr_id = upload_resp.json()["id"]
+
+    # Deal page
+    detail_resp = client.get(f"/api/deals/{deal['id']}")
+    assert detail_resp.status_code == 200
+    detail = detail_resp.json()
+    assert any(i["id"] == tr_id for i in detail["interactions"])
+    assert len(detail["concerns"]) >= 1
+    assert any(
+        c["direction"] == "theirs" and "signed MSA" in c["quote"]
+        for c in detail["commitments"]
+    )
+
+    # Deal list
+    list_resp = client.get("/api/deals")
+    assert list_resp.status_code == 200
+    assert any(d["id"] == deal["id"] for d in list_resp.json())
+
+    # Today / dashboard
+    dash_resp = client.get("/api/dashboard")
+    assert dash_resp.status_code == 200
+
+    # What Changed diff
+    diff_resp = client.get(f"/api/deals/{deal['id']}/diff")
+    assert diff_resp.status_code == 200
+
+    # Brief (generate + fetch)
+    gen_brief = client.post(f"/api/deals/{deal['id']}/briefing")
+    assert gen_brief.status_code == 200
+    get_brief = client.get(f"/api/deals/{deal['id']}/brief")
+    assert get_brief.status_code == 200
+
+    # Ask (receives excerpted history <= 60,000 bytes with relevant quote verbatim)
+    def fake_answer(d, history, _question):
+        total_bytes = sum(len(r.content.encode("utf-8")) for r in history)
+        assert total_bytes <= 60_000
+        assert any(commitment_line in r.content for r in history)
+        return Answer(deal_id=d.id, supporting_interaction_ids=[tr_id])
+
+    monkeypatch.setattr(client.app.state.llm, "answer", fake_answer)
+    ask_resp = client.post(
+        f"/api/deals/{deal['id']}/ask",
+        json={"question": "When will the customer send the signed MSA?"},
+    )
+    assert ask_resp.status_code == 200
