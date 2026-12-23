@@ -400,17 +400,132 @@ def test_speaker_aware_direction_for_linked_contact_member_and_unrecognized():
     assert len(found_no_label) == 1
     assert found_no_label[0].direction == "ours"
 
-    # Unrecognized speaker -> defaults to ours
+    # Unrecognized non-generic speaker name -> theirs
     found_unknown = extract(
         "Alex: I will send the deck tomorrow.",
         contacts=[priya],
         members=["Test Owner"],
     )
     assert len(found_unknown) == 1
-    assert found_unknown[0].direction == "ours"
+    assert found_unknown[0].direction == "theirs"
+
+    # Labels tagged (customer), (client), or (prospect) -> theirs (even if unrecognized/generic)
+    for tagged in (
+        "Jordan (customer): I will send the questionnaire tomorrow.",
+        "Speaker 1 (client): We will share the budget tomorrow.",
+        "Sam (prospect): I will review the MSA tomorrow.",
+    ):
+        found_tagged = extract(tagged, contacts=[priya], members=["Test Owner"])
+        assert len(found_tagged) == 1, f"Expected 1 for {tagged}"
+        assert found_tagged[0].direction == "theirs", f"Expected theirs for {tagged}"
+
+    # Generic "Note:" stays ours
+    found_note = extract(
+        "Note: I will send the recap tomorrow.",
+        contacts=[priya],
+        members=["Test Owner"],
+    )
+    assert len(found_note) == 1
+    assert found_note[0].direction == "ours"
+
+
+def test_speaker_label_applies_across_sentences_in_turn():
+    now = datetime(2026, 5, 11, 10, 0, tzinfo=UTC)
+    priya = DealContact(
+        id=UUID(int=502),
+        workspace_id=TEST_WORKSPACE,
+        name="Priya Sharma",
+        normalized_name="priya sharma",
+        email="priya@acme.example",
+        company_name="Acme Corp",
+        role="champion",
+        created_at=now,
+        updated_at=now,
+        linked_at=now,
+    )
+    interaction = Interaction(
+        id=UUID(int=907),
+        deal_id=UUID(int=908),
+        interaction_type="call",
+        title="Turn tracking",
+        content=(
+            "Priya Sharma: Thanks. I will send the contract by 2026-05-15. "
+            "Test Owner: Got it. I will share the deck by 2026-05-12."
+        ),
+        timestamp=now,
+        created_at=now,
+        memory_sync_status="not_configured",
+    )
+    found = extract_interaction_commitments(
+        interaction,
+        workspace_timezone="UTC",
+        deal_contacts=[priya],
+        workspace_member_names=["Test Owner"],
+    )
+    assert len(found) == 2
+    by_quote = {c.quote: c.direction for c in found}
+    assert by_quote["I will send the contract by 2026-05-15"] == "theirs"
+    assert by_quote["I will share the deck by 2026-05-12"] == "ours"
+
+
+def test_commitment_fingerprint_ignores_direction_and_backfill_preserves_status(client):
+    deal = post_deal(client, company_name="Acme Corp")
+    post_note(
+        client,
+        deal["id"],
+        content="Priya Nair: I will send the contract by 2026-05-15.",
+        date="2026-05-10T10:00:00Z",
+    )
+    initial = client.get(f"/api/deals/{deal['id']}").json()["commitments"]
+    assert len(initial) == 1
+    first = initial[0]
+
+    # Mark commitment done before linking contact and re-running backfill
+    patch_resp = client.patch(
+        f"/api/deals/{deal['id']}/commitments/{first['id']}",
+        json={"status": "done"},
+    )
+    assert patch_resp.status_code == 200
+
+    # Link contact and re-run backfill — must NOT create a duplicate and must keep status=done
+    client.post(
+        f"/api/deals/{deal['id']}/contacts",
+        json={"name": "Priya Nair", "email": "priya@acme.example"},
+    )
+    run_backfill(client.app.state.database, workspace_id=TEST_WORKSPACE)
+    after = client.get(f"/api/deals/{deal['id']}").json()["commitments"]
+    assert len(after) == 1
+    assert after[0]["id"] == first["id"]
+    assert after[0]["status"] == "done"
+
+    # Also verify fingerprint is direction-independent when calling the helper directly
+    from app.services.commitment_service import commitment_fingerprint
+
+    now = datetime(2026, 5, 11, 10, 0, tzinfo=UTC)
+    db = client.app.state.database
+    with db.engine.connect() as connection:
+        row_fp = connection.scalar(
+            __import__("sqlalchemy").select(db.commitments.c.fingerprint).where(
+                db.commitments.c.id == UUID(first["id"])
+            )
+        )
+    assert row_fp == commitment_fingerprint("I will send the contract by 2026-05-15") or row_fp == commitment_fingerprint("Priya Nair: I will send the contract by 2026-05-15")
 
 
 def test_speaker_aware_direction_end_to_end_via_api(client):
+    db = client.app.state.database
+    with db.engine.begin() as connection:
+        connection.execute(
+            db.profiles.insert().values(
+                id=UUID(int=9991),
+                workspace_id=TEST_WORKSPACE,
+                email="owner@test.example",
+                full_name="Test Owner",
+                role="owner",
+                active=True,
+                created_at=datetime.now(UTC),
+            )
+        )
     deal = post_deal(client, company_name="Acme Corp")
     client.post(
         f"/api/deals/{deal['id']}/contacts",

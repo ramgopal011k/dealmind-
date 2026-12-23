@@ -19,8 +19,9 @@ from .contact_service import _match_contact, is_generic_speaker
 
 SENTENCE_SPLIT = re.compile(r"(?:[!?;\n]|\.(?!\d))+")
 SPEAKER_PREFIX = re.compile(
-    r"^\s*(?P<label>[A-Za-z][A-Za-z0-9 .'\-]{0,40}?)(?:\s*\([^)]{0,40}\))?\s*:\s*(?P<body>.*)$"
+    r"^\s*(?P<label>[A-Za-z][A-Za-z0-9 .'\-]{0,40}?)(?:\s*\((?P<tag>[^)]{0,40})\))?\s*:\s*(?P<body>.*)$"
 )
+EXTERNAL_SPEAKER_TAG = re.compile(r"\b(?:customer|client|prospect)\b", re.I)
 DETAIL_MAX_LENGTH = 1000
 
 # Ambiguous timing phrases that must leave due_date = None.
@@ -213,9 +214,9 @@ class CommitmentSyncSummary:
         self.commitments_skipped += other.commitments_skipped
 
 
-def commitment_fingerprint(direction: CommitmentDirection, quote: str) -> str:
+def commitment_fingerprint(quote: str) -> str:
     normalized = " ".join(quote.casefold().split())
-    return hashlib.sha256(f"commitment:{direction}:{normalized}".encode("utf-8")).hexdigest()
+    return hashlib.sha256(f"commitment:{normalized}".encode("utf-8")).hexdigest()
 
 
 def _label_for_quote(quote: str) -> str:
@@ -271,11 +272,14 @@ def _context_for_sentence(
     return context
 
 
-def _parse_speaker_prefix(sentence: str) -> tuple[str | None, str]:
+def _parse_speaker_prefix(sentence: str) -> tuple[str | None, str | None, str]:
     match = SPEAKER_PREFIX.match(sentence)
     if not match:
-        return None, sentence.strip()
-    return match.group("label").strip(), match.group("body").strip()
+        return None, None, sentence.strip()
+    label = match.group("label").strip()
+    raw_tag = match.group("tag")
+    tag = raw_tag.strip() if raw_tag else None
+    return label, tag, match.group("body").strip()
 
 
 def _matches_member_name(label: str, member_names: list[str]) -> bool:
@@ -296,18 +300,23 @@ def _matches_member_name(label: str, member_names: list[str]) -> bool:
     return False
 
 
-def _resolve_speaker_kind(
+def _resolve_speaker_direction(
     label: str | None,
+    tag: str | None,
     deal_contacts: list[DealContact] | list[Contact] | None,
     workspace_member_names: list[str] | None,
-) -> Literal["contact", "member", "unknown"]:
+) -> CommitmentDirection:
     if not label:
-        return "unknown"
+        return "ours"
+    if tag and EXTERNAL_SPEAKER_TAG.search(tag):
+        return "theirs"
     if deal_contacts and _match_contact(label, deal_contacts) is not None:
-        return "contact"
+        return "theirs"
     if workspace_member_names and _matches_member_name(label, workspace_member_names):
-        return "member"
-    return "unknown"
+        return "ours"
+    if is_generic_speaker(label):
+        return "ours"
+    return "theirs"
 
 
 def extract_interaction_commitments(
@@ -319,13 +328,19 @@ def extract_interaction_commitments(
     text = interaction.content
     candidates: dict[str, CommitmentCandidate] = {}
     spans = _split_sentence_spans(text)
+    active_label: str | None = None
+    active_tag: str | None = None
 
     for idx, (_start, _end, quote) in enumerate(spans):
-        speaker_label, body = _parse_speaker_prefix(quote)
+        speaker_label, speaker_tag, body = _parse_speaker_prefix(quote)
+        if speaker_label is not None:
+            active_label = speaker_label
+            active_tag = speaker_tag
         direction: CommitmentDirection | None = None
         if OURS_COMMITMENT.search(body):
-            speaker_kind = _resolve_speaker_kind(speaker_label, deal_contacts, workspace_member_names)
-            direction = "theirs" if speaker_kind == "contact" else "ours"
+            direction = _resolve_speaker_direction(
+                active_label, active_tag, deal_contacts, workspace_member_names
+            )
         elif THEIRS_COMMITMENT.search(body):
             # Guard against "I will" / "We will" matching capitalized start
             first_word = body.split()[0].casefold() if body.split() else ""
@@ -334,7 +349,7 @@ def extract_interaction_commitments(
         if direction is None:
             continue
 
-        fp = commitment_fingerprint(direction, quote)
+        fp = commitment_fingerprint(quote)
         due = extract_due_date(quote, interaction.timestamp, workspace_timezone)
         detail = _context_for_sentence(text, spans, idx)
         candidates[fp] = CommitmentCandidate(
