@@ -6,12 +6,14 @@ import {
   CircleDot,
   FileText,
   RefreshCw,
+  Share2,
   Target,
 } from 'lucide-react'
 import { cx, formatDate, formatTime } from '../lib/format'
 import { Badge, ErrorState, Skeleton } from './primitives'
 import { CiteChip } from './Cite'
 import { Quote } from './Quote'
+import ExportBriefModal from './ExportBriefModal'
 
 const RISK = {
   high: { tone: 'bad', label: 'High risk' },
@@ -167,6 +169,7 @@ export default function BriefingPanel({
   onCite,
   embedded = false,
 }) {
+  const [exportOpen, setExportOpen] = useState(false)
   const loading = status === 'loading'
   const risk = RISK[(briefing?.riskLevel || '').toLowerCase()]
   const hasBriefing = Boolean(briefing)
@@ -213,10 +216,20 @@ export default function BriefingPanel({
             </Badge>
           )}
           {hasBriefing && (
-            <button type="button" onClick={onGenerate} disabled={loading} className="btn btn-ghost h-8 px-2.5 text-[12.5px]">
-              <RefreshCw className={cx('size-3.5', loading && 'animate-spin')} />
-              Refresh
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setExportOpen(true)}
+                className="btn btn-ghost h-8 px-2.5 text-[12.5px]"
+              >
+                <Share2 className="size-3.5" aria-hidden="true" />
+                Share / Export
+              </button>
+              <button type="button" onClick={onGenerate} disabled={loading} className="btn btn-ghost h-8 px-2.5 text-[12.5px]">
+                <RefreshCw className={cx('size-3.5', loading && 'animate-spin')} />
+                Refresh
+              </button>
+            </>
           )}
         </div>
       </header>
@@ -482,6 +495,14 @@ export default function BriefingPanel({
             </div>
           )}
         </div>
+      )}
+      {hasBriefing && (
+        <ExportBriefModal
+          open={exportOpen}
+          deal={deal}
+          brief={briefing}
+          onClose={() => setExportOpen(false)}
+        />
       )}
     </section>
   )

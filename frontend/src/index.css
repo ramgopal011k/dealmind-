@@ -450,3 +450,62 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ----------------------------------------------------------- print (Paper PDF) */
+
+@media print {
+  :root,
+  [data-theme="ink"],
+  [data-theme="paper"] {
+    color-scheme: light;
+    --dm-canvas: #ffffff;
+    --dm-surface: #ffffff;
+    --dm-panel: #ffffff;
+    --dm-raised: #f6f7f8;
+    --dm-inset: #ffffff;
+    --dm-line: #dfe3e8;
+    --dm-line-2: #c6cdd5;
+    --dm-ink: #14171c;
+    --dm-ink-2: #363c46;
+    --dm-ink-3: #575f6d;
+    --dm-mark-bg: #fde047;
+    --dm-mark-ink: #14171c;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #14171c !important;
+  }
+
+  aside,
+  header,
+  footer,
+  nav,
+  .no-print,
+  button {
+    display: none !important;
+  }
+
+  main {
+    background: #ffffff !important;
+    background-image: none !important;
+    padding: 0 !important;
+  }
+
+  .card,
+  .card-flat,
+  .print-paper-sheet {
+    border: 1px solid #dfe3e8 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #14171c !important;
+  }
+
+  .quote-mark {
+    background: #fde047 !important;
+    color: #14171c !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}

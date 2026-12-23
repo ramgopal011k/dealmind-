@@ -1093,6 +1093,75 @@ export const demo = {
     }
   },
 
+  async getNudges() {
+    await delay(100)
+    const db = load()
+    const STALE_DAYS = 14
+    const nowMs = Date.now()
+    const cutoffMs = nowMs - STALE_DAYS * 24 * 60 * 60 * 1000
+    const todayStr = new Date().toISOString().slice(0, 10)
+    const closedStages = new Set(['closed won', 'closed lost'])
+    const activeDeals = db.deals.filter(
+      (d) =>
+        !closedStages.has(String(d.stage || '').toLowerCase()) &&
+        !['won', 'lost'].includes(String(d.status || '').toLowerCase()),
+    )
+    const byId = new Map(activeDeals.map((d) => [d.id, d]))
+    const items = []
+
+    for (const d of activeDeals) {
+      const ints = db.interactions.filter((i) => i.dealId === d.id).sort(byDateDesc)
+      const lastIso = ints[0]?.date ?? d.createdAt
+      if (lastIso && new Date(lastIso).getTime() < cutoffMs) {
+        const silentDays = Math.max(STALE_DAYS, Math.floor((nowMs - new Date(lastIso).getTime()) / 86400000))
+        items.push({
+          id: `stale-${d.id}`,
+          kind: 'stale_deal',
+          dealId: d.id,
+          companyName: d.company,
+          title: `No activity for ${silentDays} days`,
+          detail: `Last interaction was more than ${STALE_DAYS} days ago.`,
+          severity: 'medium',
+          occurredAt: lastIso,
+        })
+      }
+    }
+
+    for (const o of db.objections ?? []) {
+      const deal = byId.get(o.dealId)
+      if (!deal || o.status !== 'open' || String(o.severity || '').toLowerCase() !== 'high') continue
+      items.push({
+        id: `objection-${o.id}`,
+        kind: 'high_risk_objection',
+        dealId: deal.id,
+        companyName: deal.company,
+        title: o.label,
+        detail: o.quote || o.detail || 'Open high-risk objection.',
+        severity: 'high',
+        occurredAt: o.updatedAt || o.createdAt || new Date().toISOString(),
+      })
+    }
+
+    for (const c of db.commitments ?? []) {
+      const deal = byId.get(c.dealId)
+      if (!deal || c.status !== 'open' || !c.dueDate || c.dueDate >= todayStr) continue
+      const daysOverdue = Math.max(1, Math.floor((Date.parse(todayStr) - Date.parse(c.dueDate)) / 86400000))
+      items.push({
+        id: `commitment-${c.id}`,
+        kind: 'overdue_commitment',
+        dealId: deal.id,
+        companyName: deal.company,
+        title: `${c.direction === 'ours' ? 'Our commitment' : 'Customer commitment'} overdue (${daysOverdue}d)`,
+        detail: c.label,
+        severity: c.direction === 'ours' ? 'high' : 'medium',
+        occurredAt: c.updatedAt || c.createdAt || new Date().toISOString(),
+      })
+    }
+
+    items.sort((a, b) => Number(b.severity === 'high') - Number(a.severity === 'high') || String(b.occurredAt).localeCompare(String(a.occurredAt)))
+    return { staleDays: STALE_DAYS, count: items.length, items }
+  },
+
   async listContacts({ search = '' } = {}) {
     await delay(100)
     const db = load()

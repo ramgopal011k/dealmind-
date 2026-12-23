@@ -39,6 +39,7 @@ const demoWorkspace = {
     generateBriefing: demo.briefing,
     askDealMind: demo.ask,
     getIntelligence: demo.intelligence,
+    getNudges: demo.getNudges,
     getContacts: demo.listContacts,
     createContact: demo.createContact,
     updateContact: demo.updateContact,
