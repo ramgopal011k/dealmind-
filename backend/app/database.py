@@ -196,6 +196,16 @@ class WorkspaceDatabase:
             )
         return tz or "UTC"
 
+    def list_workspace_member_names(self) -> list[str]:
+        with self.engine.connect() as connection:
+            rows = connection.scalars(
+                select(self.profiles.c.full_name).where(
+                    self.profiles.c.workspace_id == self.workspace_id,
+                    self.profiles.c.active.is_(True),
+                )
+            ).all()
+        return list(rows)
+
     def _deal_query(self):
         return (
             select(self.deals, self.profiles.c.full_name.label("owner_name"))

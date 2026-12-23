@@ -12,10 +12,16 @@ from sqlalchemy.exc import IntegrityError
 
 from ..database import Database, WorkspaceDatabase
 from ..schemas.commitment import CommitmentDirection
+from ..schemas.contact import Contact, DealContact, normalize_text
 from ..schemas.interaction import Interaction
+from .contact_service import _match_contact, is_generic_speaker
 
 
-SENTENCE_SPLIT = re.compile(r"[.!?;\n]+")
+SENTENCE_SPLIT = re.compile(r"(?:[!?;\n]|\.(?!\d))+")
+SPEAKER_PREFIX = re.compile(
+    r"^\s*(?P<label>[A-Za-z][A-Za-z0-9 .'\-]{0,40}?)(?:\s*\([^)]{0,40}\))?\s*:\s*(?P<body>.*)$"
+)
+DETAIL_MAX_LENGTH = 1000
 
 # Ambiguous timing phrases that must leave due_date = None.
 VAGUE_DATE = re.compile(
@@ -219,25 +225,107 @@ def _label_for_quote(quote: str) -> str:
     return cleaned[:137].rsplit(" ", 1)[0].strip() + "..."
 
 
-def _strip_speaker_prefix(sentence: str) -> str:
-    return re.sub(r"^\s*[A-Za-z][A-Za-z .'-]{0,40}:\s*", "", sentence).strip()
+def _split_sentence_spans(text: str) -> list[tuple[int, int, str]]:
+    spans: list[tuple[int, int, str]] = []
+    pos = 0
+    for match in SENTENCE_SPLIT.finditer(text):
+        segment = text[pos:match.start()]
+        stripped = segment.strip()
+        if stripped:
+            leading_ws = len(segment) - len(segment.lstrip())
+            start = pos + leading_ws
+            spans.append((start, start + len(stripped), stripped))
+        pos = match.end()
+    segment = text[pos:]
+    stripped = segment.strip()
+    if stripped:
+        leading_ws = len(segment) - len(segment.lstrip())
+        start = pos + leading_ws
+        spans.append((start, start + len(stripped), stripped))
+    return spans
+
+
+def _context_for_sentence(
+    text: str,
+    spans: list[tuple[int, int, str]],
+    index: int,
+    max_length: int = DETAIL_MAX_LENGTH,
+) -> str:
+    start_idx = max(0, index - 1)
+    end_idx = min(len(spans) - 1, index + 1)
+    ctx_start = spans[start_idx][0]
+    ctx_end = spans[end_idx][1]
+    if ctx_end < len(text) and text[ctx_end] in ".!?":
+        ctx_end += 1
+    context = text[ctx_start:ctx_end].strip()
+    if len(context) > max_length:
+        sent_start, sent_end, sent_text = spans[index]
+        if sent_end < len(text) and text[sent_end] in ".!?":
+            sent_end += 1
+        if len(sent_text) >= max_length:
+            return sent_text[: max_length - 3].rstrip() + "..."
+        padding = (max_length - (sent_end - sent_start)) // 2
+        win_start = max(ctx_start, sent_start - padding)
+        win_end = min(ctx_end, sent_end + padding)
+        context = text[win_start:win_end].strip()
+    return context
+
+
+def _parse_speaker_prefix(sentence: str) -> tuple[str | None, str]:
+    match = SPEAKER_PREFIX.match(sentence)
+    if not match:
+        return None, sentence.strip()
+    return match.group("label").strip(), match.group("body").strip()
+
+
+def _matches_member_name(label: str, member_names: list[str]) -> bool:
+    if not member_names or is_generic_speaker(label):
+        return False
+    normalized = normalize_text(label)
+    if not normalized:
+        return False
+    exact = [name for name in member_names if normalize_text(name) == normalized]
+    if len(exact) == 1:
+        return True
+    if " " not in normalized:
+        first_matches = [
+            name for name in member_names if (normalize_text(name) or "").split(" ", 1)[0] == normalized
+        ]
+        if len(first_matches) == 1:
+            return True
+    return False
+
+
+def _resolve_speaker_kind(
+    label: str | None,
+    deal_contacts: list[DealContact] | list[Contact] | None,
+    workspace_member_names: list[str] | None,
+) -> Literal["contact", "member", "unknown"]:
+    if not label:
+        return "unknown"
+    if deal_contacts and _match_contact(label, deal_contacts) is not None:
+        return "contact"
+    if workspace_member_names and _matches_member_name(label, workspace_member_names):
+        return "member"
+    return "unknown"
 
 
 def extract_interaction_commitments(
     interaction: Interaction,
     workspace_timezone: str = "UTC",
+    deal_contacts: list[DealContact] | list[Contact] | None = None,
+    workspace_member_names: list[str] | None = None,
 ) -> list[CommitmentCandidate]:
     text = interaction.content
     candidates: dict[str, CommitmentCandidate] = {}
+    spans = _split_sentence_spans(text)
 
-    for raw_sentence in SENTENCE_SPLIT.split(text):
-        quote = raw_sentence.strip()
-        if not quote:
-            continue
-        body = _strip_speaker_prefix(quote)
+    for idx, (_start, _end, quote) in enumerate(spans):
+        speaker_label, body = _parse_speaker_prefix(quote)
         direction: CommitmentDirection | None = None
         if OURS_COMMITMENT.search(body):
-            direction = "ours"
+            speaker_kind = _resolve_speaker_kind(speaker_label, deal_contacts, workspace_member_names)
+            direction = "theirs" if speaker_kind == "contact" else "ours"
         elif THEIRS_COMMITMENT.search(body):
             # Guard against "I will" / "We will" matching capitalized start
             first_word = body.split()[0].casefold() if body.split() else ""
@@ -248,10 +336,11 @@ def extract_interaction_commitments(
 
         fp = commitment_fingerprint(direction, quote)
         due = extract_due_date(quote, interaction.timestamp, workspace_timezone)
+        detail = _context_for_sentence(text, spans, idx)
         candidates[fp] = CommitmentCandidate(
             direction=direction,
             label=_label_for_quote(body),
-            detail=text,
+            detail=detail,
             quote=quote,
             due_date=due,
             source_interaction_id=interaction.id,
@@ -320,7 +409,14 @@ def persist_interaction_commitments(
     interaction: Interaction,
 ) -> CommitmentSyncSummary:
     tz = database.get_workspace_timezone()
-    candidates = extract_interaction_commitments(interaction, workspace_timezone=tz)
+    deal_contacts = database.list_deal_contacts(interaction.deal_id)
+    member_names = database.list_workspace_member_names()
+    candidates = extract_interaction_commitments(
+        interaction,
+        workspace_timezone=tz,
+        deal_contacts=deal_contacts,
+        workspace_member_names=member_names,
+    )
     if not candidates:
         return CommitmentSyncSummary()
     now = datetime.now(UTC)
@@ -331,6 +427,8 @@ def persist_interaction_commitments(
 def backfill_workspace_commitments(database: WorkspaceDatabase) -> CommitmentSyncSummary:
     total = CommitmentSyncSummary()
     tz = database.get_workspace_timezone()
+    member_names = database.list_workspace_member_names()
+    contacts_by_deal: dict[UUID, list[DealContact]] = {}
     history = sorted(
         database.list_portfolio_interactions(),
         key=lambda record: (record.timestamp, record.id),
@@ -338,7 +436,16 @@ def backfill_workspace_commitments(database: WorkspaceDatabase) -> CommitmentSyn
     now = datetime.now(UTC)
     with database.engine.begin() as connection:
         for interaction in history:
-            candidates = extract_interaction_commitments(interaction, workspace_timezone=tz)
+            deal_contacts = contacts_by_deal.get(interaction.deal_id)
+            if deal_contacts is None:
+                deal_contacts = database.list_deal_contacts(interaction.deal_id)
+                contacts_by_deal[interaction.deal_id] = deal_contacts
+            candidates = extract_interaction_commitments(
+                interaction,
+                workspace_timezone=tz,
+                deal_contacts=deal_contacts,
+                workspace_member_names=member_names,
+            )
             if candidates:
                 total.add(_apply_commitments(connection, database, interaction.deal_id, candidates, now))
     return total

@@ -11,6 +11,7 @@ from app.schemas.account import Account
 from app.services.commitment_service import extract_due_date, extract_interaction_commitments
 from app.services.portfolio_service import list_deal_summaries
 from app.schemas.interaction import Interaction
+from app.schemas.contact import DealContact
 
 
 OTHER_WORKSPACE = UUID(int=2)
@@ -325,3 +326,162 @@ def test_workspace_timezone_role_gating_and_validation(settings):
         # Invalid IANA timezone returns 422
         bad = owner_client.patch("/api/workspace/timezone", json={"timezone": "Mars/Olympus"})
         assert bad.status_code == 422
+
+
+# --- Speaker-aware direction, sentence splitting, and scoped detail context ---
+
+
+def test_speaker_aware_direction_for_linked_contact_member_and_unrecognized():
+    now = datetime(2026, 5, 11, 10, 0, tzinfo=UTC)
+    priya = DealContact(
+        id=UUID(int=501),
+        workspace_id=TEST_WORKSPACE,
+        name="Priya Nair",
+        normalized_name="priya nair",
+        email="priya@acme.example",
+        company_name="Acme Corp",
+        role="champion",
+        created_at=now,
+        updated_at=now,
+        linked_at=now,
+    )
+
+    def extract(content: str, contacts=None, members=None):
+        interaction = Interaction(
+            id=UUID(int=901),
+            deal_id=UUID(int=902),
+            interaction_type="call",
+            title="Sync",
+            content=content,
+            timestamp=now,
+            created_at=now,
+            memory_sync_status="not_configured",
+        )
+        return extract_interaction_commitments(
+            interaction,
+            workspace_timezone="UTC",
+            deal_contacts=contacts,
+            workspace_member_names=members,
+        )
+
+    # Linked contact saying "I will" -> theirs
+    found_contact = extract(
+        "Priya: I will send the redlines by 2026-05-15.",
+        contacts=[priya],
+        members=["Test Owner"],
+    )
+    assert len(found_contact) == 1
+    assert found_contact[0].direction == "theirs"
+
+    # Linked contact with parenthetical label -> theirs
+    found_paren = extract(
+        "Priya (customer): I will send the security review by 2026-05-16.",
+        contacts=[priya],
+        members=["Test Owner"],
+    )
+    assert len(found_paren) == 1
+    assert found_paren[0].direction == "theirs"
+
+    # Workspace member saying "I will" / "We will" -> ours
+    found_member = extract(
+        "Test Owner: I will send the updated proposal tomorrow.",
+        contacts=[priya],
+        members=["Test Owner"],
+    )
+    assert len(found_member) == 1
+    assert found_member[0].direction == "ours"
+
+    # No speaker label -> ours
+    found_no_label = extract(
+        "We will share pricing tomorrow.",
+        contacts=[priya],
+        members=["Test Owner"],
+    )
+    assert len(found_no_label) == 1
+    assert found_no_label[0].direction == "ours"
+
+    # Unrecognized speaker -> defaults to ours
+    found_unknown = extract(
+        "Alex: I will send the deck tomorrow.",
+        contacts=[priya],
+        members=["Test Owner"],
+    )
+    assert len(found_unknown) == 1
+    assert found_unknown[0].direction == "ours"
+
+
+def test_speaker_aware_direction_end_to_end_via_api(client):
+    deal = post_deal(client, company_name="Acme Corp")
+    client.post(
+        f"/api/deals/{deal['id']}/contacts",
+        json={"name": "Priya Nair", "email": "priya@acme.example"},
+    )
+    post_note(
+        client,
+        deal["id"],
+        content=(
+            "Priya (customer): I will send the signed MSA by 2026-05-15.\n"
+            "Test Owner: I will share the SOC 2 report by 2026-05-12."
+        ),
+        date="2026-05-10T10:00:00Z",
+    )
+    commitments = client.get(f"/api/deals/{deal['id']}").json()["commitments"]
+    assert len(commitments) == 2
+    by_dir = {c["direction"]: c for c in commitments}
+    assert set(by_dir.keys()) == {"ours", "theirs"}
+    assert "signed MSA" in by_dir["theirs"]["quote"]
+    assert "SOC 2 report" in by_dir["ours"]["quote"]
+
+
+def test_sentence_splitting_preserves_times_decimals_and_versions():
+    now = datetime(2026, 5, 11, 10, 0, tzinfo=UTC)
+    interaction = Interaction(
+        id=UUID(int=903),
+        deal_id=UUID(int=904),
+        interaction_type="call",
+        title="Release sync",
+        content=(
+            "We will send v2.1 at 5.30 tomorrow. "
+            "They will approve the $12.50 rate by 2026-05-20."
+        ),
+        timestamp=now,
+        created_at=now,
+        memory_sync_status="not_configured",
+    )
+    found = extract_interaction_commitments(interaction, workspace_timezone="UTC")
+    assert len(found) == 2
+    quotes = {c.quote for c in found}
+    assert "We will send v2.1 at 5.30 tomorrow" in quotes
+    assert "They will approve the $12.50 rate by 2026-05-20" in quotes
+
+
+def test_commitment_detail_contains_sentence_and_nearby_context_not_whole_interaction():
+    now = datetime(2026, 5, 11, 10, 0, tzinfo=UTC)
+    content = (
+        "FAR_BEFORE_MARKER opening pleasantries. "
+        "Earlier topic about onboarding. "
+        "We discussed timelines briefly. "
+        "I will send the revised pricing sheet by 2026-05-15. "
+        "Customer asked about annual billing. "
+        "Then we talked about Q4 plans. "
+        "FAR_AFTER_MARKER closing remarks."
+    )
+    interaction = Interaction(
+        id=UUID(int=905),
+        deal_id=UUID(int=906),
+        interaction_type="call",
+        title="Long call",
+        content=content,
+        timestamp=now,
+        created_at=now,
+        memory_sync_status="not_configured",
+    )
+    found = extract_interaction_commitments(interaction, workspace_timezone="UTC")
+    assert len(found) == 1
+    detail = found[0].detail
+    assert "I will send the revised pricing sheet by 2026-05-15" in detail
+    assert "We discussed timelines briefly" in detail
+    assert "Customer asked about annual billing" in detail
+    assert "FAR_BEFORE_MARKER" not in detail
+    assert "FAR_AFTER_MARKER" not in detail
+    assert len(detail) < len(content)
