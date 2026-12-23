@@ -159,6 +159,7 @@ class LLMService:
         if settings.llm_base_url:
             self.model = settings.llm_model or settings.groq_model
             self.timeout = float(settings.llm_timeout_seconds)
+            self.reasoning_effort = (settings.llm_reasoning_effort or "").strip() or None
             base = str(settings.llm_base_url).rstrip("/")
             self._chat_url = f"{base}/chat/completions"
             self._provider_label = "LLM endpoint"
@@ -169,6 +170,7 @@ class LLMService:
         else:
             self.model = settings.groq_model
             self.timeout = GROQ_TIMEOUT
+            self.reasoning_effort = None
             if settings.groq_api_key:
                 self.client = Groq(
                     api_key=settings.groq_api_key.get_secret_value(),
@@ -280,6 +282,8 @@ class LLMService:
                 },
             },
         }
+        if self.reasoning_effort:
+            payload["reasoning_effort"] = self.reasoning_effort
         response = self._http_client.post(self._chat_url, json=payload, timeout=timeout)
         if response.status_code == 429:
             raise AIRateLimited(retry_delay(response))

@@ -106,10 +106,12 @@ To use any OpenAI-compatible endpoint (including local Ollama), set:
 LLM_BASE_URL=http://localhost:11434/v1
 LLM_API_KEY=            # optional for local Ollama
 LLM_MODEL=qwen3.5:4b
-LLM_TIMEOUT_SECONDS=120 # default for custom endpoints (Groq stays at 15s)
+LLM_TIMEOUT_SECONDS=120   # default for custom endpoints (Groq stays at 15s)
+LLM_REASONING_EFFORT=none # optional; sent only to custom endpoints (use "none" for Ollama reasoning models like qwen3.5:4b)
 ```
 
 - When using Ollama, set Ollama's context length to **at least `32000`** (for example: `OLLAMA_CONTEXT_LENGTH=32000 ollama serve`) so long deal transcripts fit without truncation.
+- For Ollama reasoning models (such as `qwen3.5:4b`), set `LLM_REASONING_EFFORT=none` to disable extended thinking tokens and avoid slow responses or timeouts.
 - When `LLM_BASE_URL` is unset, **only** `GROQ_API_KEY` and `GROQ_MODEL` are used.
 - API keys are never logged.
 - If the configured model does not support strict JSON schema output, `Ask` returns a clear 503 error message and `Brief` automatically falls back to the non-AI deterministic briefing.

@@ -481,3 +481,107 @@ def test_openai_compatible_brief_uses_ai_and_slow_brief_not_reclaimed(monkeypatc
             )
             is True
         )
+
+
+def test_llm_reasoning_effort_sent_only_for_custom_endpoint_when_set(monkeypatch, settings):
+    sent_bodies = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        sent_bodies.append(body)
+        context = json.loads(body["messages"][1]["content"])
+        quote = {"interaction_id": context["interactions"][0]["id"], "quote": "Customer asked about pricing."}
+        if body["response_format"]["json_schema"]["name"] == "BriefingOutput":
+            return completion({
+                "overview": [quote],
+                "previous_concerns": [],
+                "unresolved_objections": [],
+                "recent_developments": [],
+                "suggested_questions": [],
+                "recommendations": [],
+            })
+        return completion({"quotes": [quote], "suggestions": []})
+
+    original_client = llm_service.httpx.Client
+    monkeypatch.setattr(
+        llm_service.httpx,
+        "Client",
+        lambda **kwargs: original_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+
+    # Custom endpoint WITH llm_reasoning_effort="none"
+    with_effort = settings.model_copy(
+        update={
+            "groq_api_key": None,
+            "llm_base_url": "http://localhost:11434/v1",
+            "llm_model": "qwen3.5:4b",
+            "llm_reasoning_effort": "none",
+        }
+    )
+    with workspace_client(with_effort) as client:
+        deal_id = post_deal(client)["id"]
+        post_note(client, deal_id, "Customer asked about pricing.")
+        sent_bodies.clear()
+        resp = client.post(f"/api/deals/{deal_id}/ask", json={"question": "What did they ask?"})
+        assert resp.status_code == 200
+        assert sent_bodies[0]["reasoning_effort"] == "none"
+
+    # Custom endpoint WITHOUT llm_reasoning_effort
+    without_effort = settings.model_copy(
+        update={
+            "groq_api_key": None,
+            "llm_base_url": "http://localhost:11434/v1",
+            "llm_model": "qwen3.5:4b",
+            "llm_reasoning_effort": None,
+        }
+    )
+    with workspace_client(without_effort) as client:
+        deal_id = post_deal(client)["id"]
+        post_note(client, deal_id, "Customer asked about pricing.")
+        sent_bodies.clear()
+        resp = client.post(f"/api/deals/{deal_id}/ask", json={"question": "What did they ask?"})
+        assert resp.status_code == 200
+        assert "reasoning_effort" not in sent_bodies[0]
+
+    # Groq default ignores llm_reasoning_effort even when set
+    groq_bodies = []
+
+    def groq_handler(request):
+        body = json.loads(request.content)
+        groq_bodies.append(body)
+        context = json.loads(body["messages"][1]["content"])
+        quote = {"interaction_id": context["interactions"][0]["id"], "quote": "Customer asked about pricing."}
+        if body["response_format"]["json_schema"]["name"] == "BriefingOutput":
+            return completion({
+                "overview": [quote],
+                "previous_concerns": [],
+                "unresolved_objections": [],
+                "recent_developments": [],
+                "suggested_questions": [],
+                "recommendations": [],
+            })
+        return completion({"quotes": [quote], "suggestions": []})
+
+    monkeypatch.setattr(llm_service.httpx, "Client", original_client)
+    original_groq = llm_service.Groq
+    monkeypatch.setattr(
+        llm_service,
+        "Groq",
+        lambda **kwargs: original_groq(
+            http_client=original_client(transport=httpx.MockTransport(groq_handler)), **kwargs
+        ),
+    )
+    groq_cfg = settings.model_copy(
+        update={
+            "llm_base_url": None,
+            "groq_api_key": SecretStr("test-groq-key"),
+            "llm_reasoning_effort": "none",
+        }
+    )
+    with workspace_client(groq_cfg) as client:
+        deal_id = post_deal(client)["id"]
+        post_note(client, deal_id, "Customer asked about pricing.")
+        groq_bodies.clear()
+        resp = client.post(f"/api/deals/{deal_id}/ask", json={"question": "What did they ask?"})
+        assert resp.status_code == 200
+        assert "reasoning_effort" not in groq_bodies[0]
