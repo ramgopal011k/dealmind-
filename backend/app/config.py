@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     llm_base_url: HttpUrl | None = None
     llm_api_key: SecretStr | None = None
     llm_model: str | None = None
+    llm_timeout_seconds: float = Field(default=120.0, gt=0)
     groq_api_key: SecretStr | None = None
     groq_model: str = "openai/gpt-oss-20b"
     hindsight_api_url: HttpUrl = HttpUrl("https://api.hindsight.ai")

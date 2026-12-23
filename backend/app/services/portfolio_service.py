@@ -452,7 +452,7 @@ def build_intelligence(database: WorkspaceDatabase) -> Intelligence:
             for record in open_objections
             if record.deal_id in deal_ids
         ],
-        interactions=recent,
+        interactions=[_excerpt_interaction(item) for item in recent],
         memory_sync=MemoryCounts(
             total=sum(sync_counts.values()),
             synced=sync_counts.get("synced", 0),

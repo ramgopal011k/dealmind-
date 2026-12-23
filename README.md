@@ -105,10 +105,12 @@ To use any OpenAI-compatible endpoint (including local Ollama), set:
 ```bash
 LLM_BASE_URL=http://localhost:11434/v1
 LLM_API_KEY=            # optional for local Ollama
-LLM_MODEL=llama3.2
+LLM_MODEL=qwen3.5:4b
+LLM_TIMEOUT_SECONDS=120 # default for custom endpoints (Groq stays at 15s)
 ```
 
-- When `LLM_BASE_URL` is unset, `GROQ_API_KEY` and `GROQ_MODEL` continue to work unchanged.
+- When using Ollama, set Ollama's context length to **at least `32000`** (for example: `OLLAMA_CONTEXT_LENGTH=32000 ollama serve`) so long deal transcripts fit without truncation.
+- When `LLM_BASE_URL` is unset, **only** `GROQ_API_KEY` and `GROQ_MODEL` are used.
 - API keys are never logged.
 - If the configured model does not support strict JSON schema output, `Ask` returns a clear 503 error message and `Brief` automatically falls back to the non-AI deterministic briefing.
 

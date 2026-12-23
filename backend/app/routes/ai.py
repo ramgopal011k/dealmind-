@@ -78,7 +78,7 @@ async def read_brief(
     history = await run_in_threadpool(database.list_interactions, deal.id)
     contacts = await run_in_threadpool(database.list_deal_contacts, deal.id)
     existing = await run_in_threadpool(get_brief, database, deal.id, interactions=history)
-    can_refresh_ai = bool(history) and llm.client is not None
+    can_refresh_ai = bool(history) and llm.is_configured
 
     def with_attribution(result: Briefing) -> Briefing:
         return result.model_copy(
@@ -88,7 +88,12 @@ async def read_brief(
     if existing is not None:
         if existing.status == "updating":
             if can_refresh_ai:
-                reclaimed = await run_in_threadpool(reclaim_updating_brief, database, deal.id)
+                reclaimed = await run_in_threadpool(
+                    reclaim_updating_brief,
+                    database,
+                    deal.id,
+                    timeout=llm.brief_updating_timeout,
+                )
                 if reclaimed:
                     background_tasks.add_task(
                         generate_and_save_brief,
@@ -101,7 +106,12 @@ async def read_brief(
                         bucket="auto_brief",
                     )
                 return with_attribution(existing)
-            if not await run_in_threadpool(is_brief_updating_expired, database, deal.id):
+            if not await run_in_threadpool(
+                is_brief_updating_expired,
+                database,
+                deal.id,
+                timeout=llm.brief_updating_timeout,
+            ):
                 return with_attribution(existing)
         elif not existing.is_stale:
             return with_attribution(existing)

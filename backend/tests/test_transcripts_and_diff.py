@@ -280,6 +280,13 @@ def test_end_to_end_60kb_plus_transcript_all_surfaces_work(client, monkeypatch):
     assert len(dash_tr["content"]) < 500
     assert len(dash_tr["content"]) < len(transcript)
 
+    # Intelligence (must also send a short excerpt, not the full transcript)
+    intel_resp = client.get("/api/intelligence")
+    assert intel_resp.status_code == 200
+    intel_tr = next(i for i in intel_resp.json()["interactions"] if i["id"] == tr_id)
+    assert len(intel_tr["content"]) < 500
+    assert len(intel_tr["content"]) < len(transcript)
+
     # What Changed diff
     diff_resp = client.get(f"/api/deals/{deal['id']}/diff")
     assert diff_resp.status_code == 200

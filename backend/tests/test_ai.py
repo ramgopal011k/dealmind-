@@ -252,7 +252,19 @@ def test_openai_compatible_endpoint_works_without_api_key(monkeypatch, settings)
         seen["url"] = str(request.url)
         seen["auth"] = request.headers.get("authorization")
         seen["body"] = json.loads(request.content)
-        return completion({"quotes": [{"interaction_id": note_id, "quote": note_text}], "suggestions": []})
+        context = json.loads(seen["body"]["messages"][1]["content"])
+        interaction_id = context["interactions"][0]["id"]
+        quote = {"interaction_id": interaction_id, "quote": note_text}
+        if seen["body"]["response_format"]["json_schema"]["name"] == "BriefingOutput":
+            return completion({
+                "overview": [quote],
+                "previous_concerns": [],
+                "unresolved_objections": [],
+                "recent_developments": [],
+                "suggested_questions": [],
+                "recommendations": [],
+            })
+        return completion({"quotes": [quote], "suggestions": []})
 
     original_client = llm_service.httpx.Client
     monkeypatch.setattr(
@@ -344,3 +356,128 @@ def test_unsupported_strict_json_schema_shows_clear_message_and_keeps_fallback(m
         assert brief_resp.status_code == 200
         assert brief_resp.json()["generation_mode"] == "deterministic"
         assert brief_resp.json()["status"] == "ready"
+
+
+def test_llm_timeout_seconds_custom_vs_groq_default(settings):
+    custom_default = llm_service.LLMService(
+        settings.model_copy(
+            update={"groq_api_key": None, "llm_base_url": "http://localhost:11434/v1"}
+        )
+    )
+    try:
+        assert custom_default.timeout == 120
+    finally:
+        custom_default.close()
+
+    custom_override = llm_service.LLMService(
+        settings.model_copy(
+            update={
+                "groq_api_key": None,
+                "llm_base_url": "http://localhost:11434/v1",
+                "llm_timeout_seconds": 45,
+            }
+        )
+    )
+    try:
+        assert custom_override.timeout == 45
+    finally:
+        custom_override.close()
+
+    groq_svc = llm_service.LLMService(
+        settings.model_copy(
+            update={
+                "llm_base_url": None,
+                "groq_api_key": SecretStr("groq-key"),
+                "llm_timeout_seconds": 90,
+            }
+        )
+    )
+    try:
+        assert groq_svc.timeout == 15
+    finally:
+        groq_svc.close()
+
+
+def test_groq_ignores_llm_api_key_and_llm_model_when_base_url_unset(settings):
+    svc = llm_service.LLMService(
+        settings.model_copy(
+            update={
+                "llm_base_url": None,
+                "llm_api_key": SecretStr("should-be-ignored"),
+                "llm_model": "should-be-ignored-model",
+                "groq_api_key": None,
+                "groq_model": "openai/gpt-oss-20b",
+            }
+        )
+    )
+    try:
+        assert svc.is_configured is False
+        assert svc.model == "openai/gpt-oss-20b"
+    finally:
+        svc.close()
+
+
+def test_openai_compatible_brief_uses_ai_and_slow_brief_not_reclaimed(monkeypatch, settings):
+    from datetime import UTC, datetime, timedelta
+    from app.database import WorkspaceDatabase
+    from app.services.brief_service import mark_brief_updating, reclaim_updating_brief
+
+    note_text = "The buyer asked about SOC 2 compliance."
+
+    def handler(request):
+        body = json.loads(request.content)
+        context = json.loads(body["messages"][1]["content"])
+        quote = {"interaction_id": context["interactions"][0]["id"], "quote": note_text}
+        return completion({
+            "overview": [quote],
+            "previous_concerns": [quote],
+            "unresolved_objections": [],
+            "recent_developments": [],
+            "suggested_questions": [],
+            "recommendations": [],
+        })
+
+    original_client = llm_service.httpx.Client
+    monkeypatch.setattr(
+        llm_service.httpx,
+        "Client",
+        lambda **kwargs: original_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    configured = settings.model_copy(
+        update={
+            "groq_api_key": None,
+            "llm_base_url": "http://localhost:11434/v1",
+            "llm_api_key": None,
+            "llm_model": "qwen3.5:4b",
+        }
+    )
+    with workspace_client(configured) as client:
+        deal_id = post_deal(client)["id"]
+        note_id = post_note(client, deal_id, note_text)["id"]
+        brief_resp = client.post(f"/api/deals/{deal_id}/briefing")
+        assert brief_resp.status_code == 200, brief_resp.text
+        assert brief_resp.json()["generation_mode"] == "ai"
+
+        # A brief still running at 125s must NOT be reclaimed when custom LLM timeout is 120s
+        from uuid import UUID
+        ws_db = WorkspaceDatabase(client.app.state.database, UUID(int=1))
+        assert mark_brief_updating(ws_db, UUID(deal_id)) is True
+        now = datetime.now(UTC)
+        assert (
+            reclaim_updating_brief(
+                ws_db,
+                UUID(deal_id),
+                timeout=client.app.state.llm.brief_updating_timeout,
+                now=now + timedelta(seconds=125),
+            )
+            is False
+        )
+        assert (
+            reclaim_updating_brief(
+                ws_db,
+                UUID(deal_id),
+                timeout=client.app.state.llm.brief_updating_timeout,
+                now=now + timedelta(seconds=185),
+            )
+            is True
+        )

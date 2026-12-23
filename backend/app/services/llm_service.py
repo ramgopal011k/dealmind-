@@ -1,6 +1,6 @@
 import json
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from math import isfinite
 from time import monotonic, sleep
 from typing import TypeVar
@@ -151,26 +151,38 @@ def _is_schema_unsupported(body: object, status_code: int | None = None) -> bool
 
 class LLMService:
     def __init__(self, settings: Settings):
-        self.model = settings.llm_model or settings.groq_model
         self.client = None
         self._http_client: httpx.Client | None = None
         self._chat_url: str | None = None
         self._provider_label = "Groq"
 
         if settings.llm_base_url:
+            self.model = settings.llm_model or settings.groq_model
+            self.timeout = float(settings.llm_timeout_seconds)
             base = str(settings.llm_base_url).rstrip("/")
             self._chat_url = f"{base}/chat/completions"
             self._provider_label = "LLM endpoint"
             headers = {"Content-Type": "application/json"}
             if settings.llm_api_key:
                 headers["Authorization"] = f"Bearer {settings.llm_api_key.get_secret_value()}"
-            self._http_client = httpx.Client(headers=headers, timeout=GROQ_TIMEOUT)
+            self._http_client = httpx.Client(headers=headers, timeout=self.timeout)
         else:
-            api_key = settings.llm_api_key or settings.groq_api_key
-            if api_key:
+            self.model = settings.groq_model
+            self.timeout = GROQ_TIMEOUT
+            if settings.groq_api_key:
                 self.client = Groq(
-                    api_key=api_key.get_secret_value(), timeout=GROQ_TIMEOUT, max_retries=0
+                    api_key=settings.groq_api_key.get_secret_value(),
+                    timeout=GROQ_TIMEOUT,
+                    max_retries=0,
                 )
+
+    @property
+    def is_configured(self) -> bool:
+        return self._http_client is not None or self.client is not None
+
+    @property
+    def brief_updating_timeout(self) -> timedelta:
+        return timedelta(seconds=max(120, int(self.timeout) + 60))
 
     def close(self) -> None:
         if self.client is not None:
@@ -186,7 +198,7 @@ class LLMService:
         history: list[Interaction],
         question: str | None = None,
     ) -> Output:
-        if self._http_client is None and self.client is None:
+        if not self.is_configured:
             raise AIUnavailable("Groq is not configured")
         context = {
             "deal": deal.model_dump(mode="json", exclude={"owner_id", "owner_name"}),
@@ -198,7 +210,7 @@ class LLMService:
             ],
             "question": question,
         }
-        deadline = monotonic() + GROQ_TIMEOUT
+        deadline = monotonic() + self.timeout
         for attempt in range(2):
             try:
                 if self._http_client is not None:
