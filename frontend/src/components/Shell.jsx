@@ -5,7 +5,6 @@ import {
   Bell,
   Briefcase,
   ChevronRight,
-  CircleAlert,
   Command,
   Database,
   LayoutList,
@@ -545,29 +544,6 @@ function Topbar({ onOpenMenu, onOpenAgent, title }) {
 
 /* ------------------------------------------------------------------- shell */
 
-function DemoBanner() {
-  const { isDemo } = useConnection()
-
-  if (!isDemo) return null
-
-  return (
-    <div className="border-b border-warn-border bg-warn-soft">
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-4 py-2 lg:px-7">
-        <span className="flex items-center gap-1.5 text-[13px] font-semibold text-warn-ink">
-          <CircleAlert className="size-4" />
-          Demo mode
-        </span>
-        <span className="text-[13px] text-ink-2">
-          Deals, interactions, and AI answers use fictional sample data stored in this browser.
-        </span>
-        <Link to="/login" className="ml-auto inline-flex min-h-9 items-center text-[13px] font-semibold text-warn-ink underline underline-offset-4">
-          Sign in to a workspace
-        </Link>
-      </div>
-    </div>
-  )
-}
-
 const TITLES = [
   { match: /^\/$/, title: 'Today' },
   { match: /^\/deals\/[^/]+/, title: 'Deal details' },
@@ -653,7 +629,6 @@ export default function Shell() {
 
         <div className="flex min-h-dvh min-w-0 flex-col bg-canvas">
           <Topbar onOpenMenu={() => setMenuOpen(true)} onOpenAgent={() => openAgent({ tab: 'ask' })} title={title} />
-          <DemoBanner />
           <main className="hairline-grid min-w-0 flex-1 px-4 pt-6 pb-12 lg:px-7 lg:pt-7">
             <Outlet />
           </main>

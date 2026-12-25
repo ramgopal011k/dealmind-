@@ -192,4 +192,142 @@ describe('exportDeal', () => {
     expect(whatsapp).toContain('Internal debrief note')
     expect(whatsapp).toContain('https://dealmind.app/deals/deal-acme')
   })
+
+  it('hides verbatim objection labels sourced from internal notes unless internal notes are enabled', () => {
+    const dealWithNoteObjection = {
+      ...DEAL,
+      objections: [
+        {
+          id: 'obj-note',
+          label: 'Internal note: I think the CFO looked skeptical about timeline.',
+          status: 'open',
+          severity: 'high',
+          quote: 'Internal note: I think the CFO looked skeptical about timeline.',
+          sourceInteractionIds: ['int-2'],
+        },
+      ],
+    }
+    const briefWithNoteObjection = {
+      ...BRIEF,
+      unresolvedObjections: dealWithNoteObjection.objections,
+    }
+
+    const defaultOut = formatBriefExport({
+      format: 'slack',
+      deal: dealWithNoteObjection,
+      brief: briefWithNoteObjection,
+      dealUrl: 'https://dealmind.app/deals/deal-acme',
+      currentUserName: 'Rhea Kapoor',
+    })
+    expect(defaultOut).not.toContain('CFO looked skeptical')
+
+    const withInternal = formatBriefExport({
+      format: 'slack',
+      deal: dealWithNoteObjection,
+      brief: briefWithNoteObjection,
+      dealUrl: 'https://dealmind.app/deals/deal-acme',
+      currentUserName: 'Rhea Kapoor',
+      options: { includeInternalNotes: true },
+    })
+    expect(withInternal).toContain('CFO looked skeptical')
+  })
+
+  it('never exports quoted or forwarded email lines as customer quotes', () => {
+    const emailDeal = {
+      ...DEAL,
+      interactions: [
+        {
+          id: 'int-email',
+          type: 'email',
+          date: '2026-12-15T10:00:00Z',
+          title: 'Re: Pricing proposal',
+          content: [
+            'We can move forward once legal signs off.',
+            '> Internal note: drop price by 40 percent if they stall.',
+            'On Tue, Dec 14, 2026 at 3:00 PM Rhea Kapoor <rhea@dealmind.app> wrote:',
+            'We approved the special Q4 discount privately.',
+            'From: rhea@dealmind.app',
+            'Subject: Fwd: Internal approval',
+            'Secret margin floor is 25 percent.',
+          ].join('\n'),
+        },
+      ],
+    }
+    const emailBrief = {
+      ...BRIEF,
+      unresolvedObjections: [],
+      references: [
+        { interactionId: 'int-email', contactName: 'Priya Nair', quote: 'We can move forward once legal signs off.' },
+        { interactionId: 'int-email', contactName: 'Priya Nair', quote: 'Internal note: drop price by 40 percent if they stall.' },
+        { interactionId: 'int-email', contactName: 'Priya Nair', quote: 'On Tue, Dec 14, 2026 at 3:00 PM Rhea Kapoor <rhea@dealmind.app> wrote:' },
+        { interactionId: 'int-email', contactName: 'Priya Nair', quote: 'We approved the special Q4 discount privately.' },
+        { interactionId: 'int-email', contactName: 'Priya Nair', quote: 'From: rhea@dealmind.app' },
+        { interactionId: 'int-email', contactName: 'Priya Nair', quote: 'Secret margin floor is 25 percent.' },
+      ],
+    }
+
+    const texts = extractCustomerQuotes({
+      deal: emailDeal,
+      brief: emailBrief,
+      currentUserName: 'Rhea Kapoor',
+    }).map((q) => q.quote)
+
+    expect(texts).toEqual(['We can move forward once legal signs off.'])
+  })
+
+  it('omits objections whose source interaction cannot be found when internal notes are off', () => {
+    const dealWithMissingSources = {
+      ...DEAL,
+      objections: [
+        {
+          id: 'obj-no-ids',
+          label: 'Blocker with no source ids',
+          status: 'open',
+          severity: 'high',
+          sourceInteractionIds: [],
+        },
+        {
+          id: 'obj-dangling',
+          label: 'Blocker pointing to missing interaction',
+          status: 'open',
+          severity: 'high',
+          sourceInteractionIds: ['int-does-not-exist'],
+        },
+        {
+          id: 'obj-valid',
+          label: 'Data residency required',
+          status: 'open',
+          severity: 'high',
+          quote: 'Customer data must stay in India before procurement signs.',
+          sourceInteractionIds: ['int-1'],
+        },
+      ],
+    }
+    const briefWithMissingSources = {
+      ...BRIEF,
+      unresolvedObjections: dealWithMissingSources.objections,
+    }
+
+    const defaultOut = formatBriefExport({
+      format: 'slack',
+      deal: dealWithMissingSources,
+      brief: briefWithMissingSources,
+      dealUrl: 'https://dealmind.app/deals/deal-acme',
+      currentUserName: 'Rhea Kapoor',
+    })
+    expect(defaultOut).toContain('Data residency required')
+    expect(defaultOut).not.toContain('Blocker with no source ids')
+    expect(defaultOut).not.toContain('Blocker pointing to missing interaction')
+
+    const withInternal = formatBriefExport({
+      format: 'slack',
+      deal: dealWithMissingSources,
+      brief: briefWithMissingSources,
+      dealUrl: 'https://dealmind.app/deals/deal-acme',
+      currentUserName: 'Rhea Kapoor',
+      options: { includeInternalNotes: true },
+    })
+    expect(withInternal).toContain('Blocker with no source ids')
+    expect(withInternal).toContain('Blocker pointing to missing interaction')
+  })
 })

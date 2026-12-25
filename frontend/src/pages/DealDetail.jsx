@@ -823,6 +823,7 @@ function DealWorkspace({ id }) {
   const [busySignalId, setBusySignalId] = useState(null)
   const [busyContacts, setBusyContacts] = useState(false)
   const [briefing, setBriefing] = useState({ status: 'idle', data: null, error: null })
+  const [activeTab, setActiveTab] = useState('briefing')
   const [highlight, setHighlight] = useState({ id: null, key: 0 })
   const [question, setQuestion] = useState(null)
 
@@ -1025,17 +1026,24 @@ function DealWorkspace({ id }) {
     return () => window.removeEventListener('dealmind:brief-updated', onBriefUpdated)
   }, [id])
 
+  useEffect(() => {
+    setActiveTab('briefing')
+  }, [id])
+
   const cite = useCallback((interactionId) => {
+    setActiveTab('timeline')
     setHighlight({ id: interactionId, key: Date.now() })
-    document.getElementById('timeline')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    setTimeout(() => {
+      document.getElementById(`int-${interactionId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 60)
   }, [])
 
   useEffect(() => {
     const citeId = location.state?.citeId
     if (!citeId || !deal) return
     const timer = setTimeout(() => {
+      setActiveTab('timeline')
       setHighlight({ id: citeId, key: location.state?.citeKey ?? Date.now() })
-      document.getElementById('timeline')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
       const nextState = { ...location.state }
       delete nextState.citeId
       delete nextState.citeKey
@@ -1049,8 +1057,8 @@ function DealWorkspace({ id }) {
 
   const ask = useCallback((text) => {
     if (!text) return
+    setActiveTab('ask-panel')
     setQuestion({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, text })
-    document.getElementById('ask-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }, [])
 
   const generate = useCallback(async () => {
@@ -1265,32 +1273,44 @@ function DealWorkspace({ id }) {
         </div>
       </header>
 
-      {/* mobile/tablet quick jump bar */}
+      {/* section switcher tabs */}
       <nav
-        className="flex items-center gap-1.5 overflow-x-auto rounded-xl border border-line bg-surface p-1 xl:hidden"
+        role="tablist"
         aria-label="Deal sections"
+        className="flex items-center gap-1.5 overflow-x-auto rounded-xl border border-line bg-surface p-1"
       >
         {[
           { id: 'briefing', label: 'Brief', icon: FileText },
           { id: 'timeline', label: 'Timeline', icon: MessageSquare },
           { id: 'ask-panel', label: 'Ask DealMind', icon: MessageSquare },
-        ].map(({ id: targetId, label, icon: Icon }) => (
-          <button
-            key={targetId}
-            type="button"
-            onClick={() => document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-            className="inline-flex h-9 flex-1 shrink-0 items-center justify-center gap-1.5 rounded-lg px-3 text-[13px] font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink"
-          >
-            <Icon className="size-3.5 text-ink-3" aria-hidden="true" />
-            {label}
-          </button>
-        ))}
+        ].map(({ id: tabId, label, icon: Icon }) => {
+          const isActive = activeTab === tabId
+          return (
+            <button
+              key={tabId}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              aria-controls={tabId}
+              onClick={() => setActiveTab(tabId)}
+              className={cx(
+                'inline-flex h-9 flex-1 shrink-0 items-center justify-center gap-1.5 rounded-lg px-3 text-[13px] font-medium transition-colors',
+                isActive
+                  ? 'bg-brand-soft text-brand-2 shadow-[inset_0_0_0_1px_var(--dm-brand-border)]'
+                  : 'text-ink-2 hover:bg-hover hover:text-ink',
+              )}
+            >
+              <Icon className={cx('size-3.5', isActive ? 'text-brand-2' : 'text-ink-3')} aria-hidden="true" />
+              {label}
+            </button>
+          )
+        })}
       </nav>
 
-      {/* body */}
-      <div className="grid gap-4 xl:grid-cols-12">
-        <div className="min-w-0 space-y-4 xl:col-span-8">
-          <div id="briefing" className="scroll-mt-20">
+      {/* active section panel */}
+      <div className="min-w-0">
+        {activeTab === 'briefing' && (
+          <div id="briefing" role="tabpanel" className="space-y-4">
             <BriefingPanel
               deal={{ ...deal, interactions }}
               interactions={interactions}
@@ -1302,9 +1322,45 @@ function DealWorkspace({ id }) {
               onAsk={ask}
               onCite={cite}
             />
-          </div>
 
-          <div id="timeline" className="scroll-mt-20">
+            <ContactsCard
+              contacts={deal.contacts ?? []}
+              unrecognizedSpeakers={deal.unrecognizedSpeakers ?? []}
+              workspaceContacts={workspaceContacts ?? []}
+              busy={busyContacts}
+              onLink={handleLinkContact}
+              onUnlink={handleUnlinkContact}
+            />
+
+            <CommitmentsCard
+              commitments={deal.commitments ?? []}
+              interactionMap={interactionMap}
+              onCite={cite}
+              onUpdateStatus={handleUpdateCommitment}
+              busyId={busySignalId}
+            />
+
+            <div className="grid gap-4 md:grid-cols-2">
+              <ConcernsCard
+                concerns={concerns}
+                interactionMap={interactionMap}
+                onCite={cite}
+                onUpdateStatus={handleUpdateConcern}
+                busyId={busySignalId}
+              />
+              <ObjectionsCard
+                objections={objections}
+                interactionMap={interactionMap}
+                onCite={cite}
+                onUpdateStatus={handleUpdateObjection}
+                busyId={busySignalId}
+              />
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'timeline' && (
+          <div id="timeline" role="tabpanel" className="space-y-4">
             <Timeline
               dealId={deal.id}
               interactions={interactions}
@@ -1313,64 +1369,27 @@ function DealWorkspace({ id }) {
               onSaved={onSaved}
               onDismissHighlight={() => setHighlight({ id: null, key: 0 })}
             />
+
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[12.5px] text-ink-3">
+              <span className="flex items-center gap-1.5">
+                <CalendarClock className="size-3.5" />
+                Created {formatDate(deal.createdAt)} · {interactions.length} interactions ·{' '}
+                {formatCompact(deal.value, deal.currency)} value
+              </span>
+              <button
+                type="button"
+                onClick={() => document.querySelector('#timeline textarea')?.focus()}
+                className="inline-flex items-center gap-1.5 font-medium text-brand-2 hover:underline"
+              >
+                <MessageSquarePlus className="size-3.5" />
+                Log another interaction
+              </button>
+            </div>
           </div>
+        )}
 
-          <ContactsCard
-            contacts={deal.contacts ?? []}
-            unrecognizedSpeakers={deal.unrecognizedSpeakers ?? []}
-            workspaceContacts={workspaceContacts ?? []}
-            busy={busyContacts}
-            onLink={handleLinkContact}
-            onUnlink={handleUnlinkContact}
-          />
-
-          <CommitmentsCard
-            commitments={deal.commitments ?? []}
-            interactionMap={interactionMap}
-            onCite={cite}
-            onUpdateStatus={handleUpdateCommitment}
-            busyId={busySignalId}
-          />
-
-          <div className="grid gap-4 md:grid-cols-2">
-            <ConcernsCard
-              concerns={concerns}
-              interactionMap={interactionMap}
-              onCite={cite}
-              onUpdateStatus={handleUpdateConcern}
-              busyId={busySignalId}
-            />
-            <ObjectionsCard
-              objections={objections}
-              interactionMap={interactionMap}
-              onCite={cite}
-              onUpdateStatus={handleUpdateObjection}
-              busyId={busySignalId}
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[12.5px] text-ink-3">
-            <span className="flex items-center gap-1.5">
-              <CalendarClock className="size-3.5" />
-              Created {formatDate(deal.createdAt)} · {interactions.length} interactions ·{' '}
-              {formatCompact(deal.value, deal.currency)} value
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                document.getElementById('timeline')?.scrollIntoView({ behavior: 'smooth' })
-                setTimeout(() => document.querySelector('#timeline textarea')?.focus(), 400)
-              }}
-              className="inline-flex items-center gap-1.5 font-medium text-brand-2 hover:underline"
-            >
-              <MessageSquarePlus className="size-3.5" />
-              Log another interaction
-            </button>
-          </div>
-        </div>
-
-        <div className="min-w-0 xl:col-span-4">
-          <div id="ask-panel" className="scroll-mt-20">
+        {activeTab === 'ask-panel' && (
+          <div id="ask-panel" role="tabpanel">
             <AskPanel
               dealId={deal.id}
               company={deal.company}
@@ -1382,7 +1401,7 @@ function DealWorkspace({ id }) {
               onCite={cite}
             />
           </div>
-        </div>
+        )}
       </div>
 
       <p className="flex items-center gap-2 px-1 text-[12px] text-ink-3">

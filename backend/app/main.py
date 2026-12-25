@@ -2,13 +2,16 @@ import logging
 from contextlib import asynccontextmanager
 from math import ceil
 
+from alembic.config import Config as AlembicConfig
+from alembic.script import ScriptDirectory
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from .auth import AccountDependency, TokenVerifier
-from .config import Settings
+from .config import BACKEND_DIR, Settings
 from .database import Database
 from .routes import ai, contacts, dashboard, deals, interactions, nudges, transcripts
 from .schemas.account import Account, WorkspaceTimezoneUpdate
@@ -94,6 +97,47 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @api.get("/api/health", tags=["health"])
     def health() -> dict[str, str]:
         return {"status": "ok", "service": "DealMind API"}
+
+    @api.get("/api/ready", tags=["health"])
+    def ready(request: Request) -> JSONResponse:
+        database = request.app.state.database
+        alembic_cfg = AlembicConfig(str(BACKEND_DIR / "alembic.ini"))
+        alembic_cfg.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
+        expected_heads = set(ScriptDirectory.from_config(alembic_cfg).get_heads())
+        version_table = f"{database.schema}.alembic_version" if database.schema else "alembic_version"
+        try:
+            with database.engine.connect() as connection:
+                connection.execute(text("SELECT 1"))
+                rows = connection.execute(text(f"SELECT version_num FROM {version_table}")).scalars().all()
+        except SQLAlchemyError as error:
+            logger.error("Readiness database check failed (%s)", type(error).__name__)
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "status": "not_ready",
+                    "service": "DealMind API",
+                    "detail": "Database is unreachable or migrations have not been initialized.",
+                },
+            )
+        current_revisions = set(rows)
+        if not current_revisions or current_revisions != expected_heads:
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "status": "not_ready",
+                    "service": "DealMind API",
+                    "detail": "Database migrations are behind or out of sync.",
+                },
+            )
+        return JSONResponse(
+            status_code=200,
+            content={
+                "status": "ready",
+                "service": "DealMind API",
+                "database": "ok",
+                "migrations": "current",
+            },
+        )
 
     @api.exception_handler(SQLAlchemyError)
     async def database_error(_request: Request, error: SQLAlchemyError) -> JSONResponse:

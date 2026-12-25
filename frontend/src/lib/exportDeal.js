@@ -14,6 +14,20 @@ const EXTERNAL_SPEAKER_LABEL = /^(?:customer|client|prospect|buyer)$/i
 const EXTERNAL_TAG = /\b(?:customer|client|prospect|buyer)\b/i
 const INTERNAL_TAG = /\b(?:rep|sales|internal|ae|se|am|csm|team|host|agent)\b/i
 const SPEAKER_PREFIX = /^\s*([A-Za-z][A-Za-z .'-]{0,48}?)(?:\s*\(([^)]{1,40})\))?\s*:\s*(.*)$/
+const EMAIL_QUOTE_OR_FORWARD_BOUNDARY =
+  /^\s*(?:>|On\s+.+\s+wrote:\s*$|From:\s*|-+\s*(?:Original Message|Forwarded message)\s*-+)/i
+
+function isQuotedOrForwardedEmailQuote(content, quote) {
+  const idx = content.toLowerCase().indexOf(quote.toLowerCase())
+  if (idx === -1) return true
+  const lineStart = content.lastIndexOf('\n', idx) + 1
+  const lineEndIdx = content.indexOf('\n', idx)
+  const lineEnd = lineEndIdx === -1 ? content.length : lineEndIdx
+  const line = content.slice(lineStart, lineEnd)
+  if (/^\s*>/.test(line)) return true
+  const priorLines = content.slice(0, lineEnd).split(/\r?\n/)
+  return priorLines.some((entry) => EMAIL_QUOTE_OR_FORWARD_BOUNDARY.test(entry))
+}
 
 function normalizeText(value) {
   return String(value ?? '')
@@ -85,6 +99,7 @@ export function isCustomerSpeechQuote({
   if (!source || !text || /[\r\n\u2028\u2029]/.test(text) || ['note', 'internal_note'].includes(type)) return false
   const line = findQuoteLine(source, text)
   if (!line || source.toLowerCase().indexOf(text.toLowerCase()) !== source.toLowerCase().lastIndexOf(text.toLowerCase())) return false
+  if (type === 'email' && isQuotedOrForwardedEmailQuote(source, text)) return false
   const speaker = SPEAKER_PREFIX.exec(line)
   if (speaker) {
     if (/\s(?:rep|internal|sales|team|agent|host):/i.test(speaker[3])) return false
@@ -144,9 +159,25 @@ export function extractCustomerQuotes({ deal, brief, currentUserName = null }) {
   return result
 }
 
-function getOpenObjections(deal, brief) {
+function getOpenObjections(deal, brief, { includeInternalNotes = false } = {}) {
   const source = brief?.unresolvedObjections ?? deal?.objections ?? []
-  return source.filter((item) => !item.status || item.status === 'open')
+  const interactionMap = new Map((deal?.interactions ?? []).map((item) => [item.id, item]))
+  return source.filter((item) => {
+    if (item.status && item.status !== 'open') return false
+    if (includeInternalNotes) return true
+    const ids = [
+      ...(item.sourceInteractionId ? [item.sourceInteractionId] : []),
+      ...(Array.isArray(item.sourceInteractionIds) ? item.sourceInteractionIds : []),
+    ]
+    if (!ids.length) return false
+    const sources = ids.map((id) => interactionMap.get(id)).filter(Boolean)
+    if (!sources.length) return false
+    const allNotes = sources.every((src) =>
+      ['note', 'internal_note'].includes(normalizeText(src.type ?? src.interaction_type)),
+    )
+    if (allNotes) return false
+    return true
+  })
 }
 
 export function formatBriefExport({
@@ -173,7 +204,9 @@ export function formatBriefExport({
     }
   }
 
-  const openObjections = getOpenObjections(deal, brief)
+  const openObjections = getOpenObjections(deal, brief, {
+    includeInternalNotes: opts.includeInternalNotes,
+  })
   lines.push('')
   lines.push(bold('Open objections (blockers)'))
   if (openObjections.length) {
