@@ -17,11 +17,11 @@ export function CiteChip({ id, onClick, className = '', label }) {
       }}
       title={`Jump to interaction ${id}`}
       className={cx(
-        'inline-flex items-center gap-1 rounded border border-line bg-[#101317] px-1.5 py-px font-mono text-[9.5px] font-medium tracking-tight text-ink-2 transition-colors hover:border-[#34317a] hover:bg-[#17162b] hover:text-brand-2',
+        'inline-flex items-center gap-1 rounded-md border border-line-2 bg-raised px-2 py-0.5 font-mono text-[11.5px] font-medium tracking-tight text-ink-2 transition-colors hover:border-brand-border hover:bg-brand-soft hover:text-brand-2',
         className,
       )}
     >
-      <Link2 className="size-2.5" />
+      <Link2 className="size-3" />
       {label ?? shortRef(id)}
     </button>
   )

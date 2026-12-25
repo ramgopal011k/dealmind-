@@ -1,11 +1,15 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, field_serializer
 
+from .commitment import CommitmentRecord
+from .contact import DealContact
 from .deal import Deal
 from .interaction import Interaction
+from .signal import SignalSeverity, SignalStatus
 
 
 class Signal(BaseModel):
@@ -13,9 +17,17 @@ class Signal(BaseModel):
     label: str
     detail: str
     category: str
-    severity: Literal["medium", "high"]
-    status: Literal["open"] = "open"
+    severity: SignalSeverity
+    status: SignalStatus = "open"
+    quote: str | None = None
+    source_interaction_id: str | None = None
+    contact_id: UUID | None = None
+    contact_name: str | None = None
+    owner_id: UUID | None = None
+    owner_name: str | None = None
+    due_date: date | None = None
     raised_at: datetime
+    updated_at: datetime | None = None
     source_interaction_ids: list[str]
 
 
@@ -26,6 +38,11 @@ class DealSummary(Deal):
     interaction_count: int
     open_concerns: int
     open_objections: int
+    open_commitments: int = 0
+    overdue_ours_commitments: int = 0
+    overdue_theirs_commitments: int = 0
+    next_overdue_ours_label: str | None = None
+    next_overdue_theirs_label: str | None = None
     risk_level: Literal["Low", "Medium", "High"]
 
 
@@ -33,7 +50,10 @@ class DealDetail(DealSummary):
     interactions: list[Interaction]
     concerns: list[Signal]
     objections: list[Signal]
+    commitments: list[CommitmentRecord] = []
     risks: list[Signal]
+    contacts: list[DealContact] = []
+    unrecognized_speakers: list[str] = []
 
 
 class RecentInteraction(Interaction):
@@ -41,7 +61,7 @@ class RecentInteraction(Interaction):
 
 
 class PortfolioSignal(Signal):
-    deal_id: int
+    deal_id: UUID
 
 
 class DealPriority(BaseModel):

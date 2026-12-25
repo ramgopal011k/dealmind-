@@ -1,8 +1,8 @@
 /**
  * Demo data + a local "AI" engine.
  *
- * Used only when the backend API is unreachable. Everything the UI shows from
- * this file is clearly labelled as demo data in the interface. Mutations
+ * Used by the public demo route. Everything the UI shows from this file is
+ * clearly labelled as demo data in the interface. Mutations
  * (create deal, add interaction) persist to localStorage so the demo survives
  * a refresh.
  */
@@ -23,7 +23,15 @@ const money = (value) =>
     maximumFractionDigits: 0,
   }).format(value)
 
-const seed = () => ({
+export const SAMPLE_ONBOARDING_NOTE = {
+  company: 'Acme Technologies',
+  title: 'Discovery call — Priya Nair, Sandeep Rao',
+  type: 'meeting',
+  content:
+    'Priya Nair (VP Engineering) and Sandeep Rao (Security Lead) walked through the current renewal process. 60 engineers, renewals tracked in spreadsheets; three renewals were missed last quarter. Priya wants a single view of renewal risk and an owner for every account. Sandeep joined late and asked whether customer data ever leaves our environment.',
+}
+
+export const samplePortfolio = () => ({
   deals: [
     {
       id: 'deal-acme',
@@ -169,9 +177,8 @@ const seed = () => ({
       date: iso(50, 11),
       duration: 42,
       author: 'Rhea Kapoor',
-      title: 'Discovery call — Priya Nair, Sandeep Rao',
-      content:
-        'Priya Nair (VP Engineering) and Sandeep Rao (Security Lead) walked through the current renewal process. 60 engineers, renewals tracked in spreadsheets; three renewals were missed last quarter. Priya wants a single view of renewal risk and an owner for every account. Sandeep joined late and asked whether customer data ever leaves our environment.',
+      title: SAMPLE_ONBOARDING_NOTE.title,
+      content: SAMPLE_ONBOARDING_NOTE.content,
       memoryStatus: 'synced',
       tags: ['discovery', 'security'],
     },
@@ -547,6 +554,37 @@ const seed = () => ({
       sourceInteractionIds: ['INT-2042'],
     },
   ],
+  contacts: [
+    {
+      id: 'con-person-priya',
+      name: 'Priya Nair',
+      email: 'priya.nair@acmetech.in',
+      companyName: 'Acme Technologies',
+      title: 'VP Engineering',
+      phone: null,
+    },
+    {
+      id: 'con-person-sandeep',
+      name: 'Sandeep Rao',
+      email: 'sandeep.rao@acmetech.in',
+      companyName: 'Acme Technologies',
+      title: 'Security Lead',
+      phone: null,
+    },
+    {
+      id: 'con-person-nikhil',
+      name: 'Nikhil Shetty',
+      email: 'nikhil.shetty@acmetech.in',
+      companyName: 'Acme Technologies',
+      title: 'Procurement Lead',
+      phone: null,
+    },
+  ],
+  dealContacts: [
+    { dealId: 'deal-acme', contactId: 'con-person-priya', role: 'Champion' },
+    { dealId: 'deal-acme', contactId: 'con-person-sandeep', role: 'Security Gate' },
+    { dealId: 'deal-acme', contactId: 'con-person-nikhil', role: 'Procurement' },
+  ],
 })
 
 /* ------------------------------------------------------------------ store */
@@ -559,14 +597,51 @@ function load() {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (raw) {
       cache = JSON.parse(raw)
+      cache.briefs ??= {}
+      cache.contacts ??= samplePortfolio().contacts
+      cache.dealContacts ??= samplePortfolio().dealContacts
       return cache
     }
   } catch {
     /* ignore corrupt storage */
   }
-  cache = seed()
+  cache = { ...samplePortfolio(), briefs: {} }
   save(cache)
   return cache
+}
+
+const normDemoText = (v) => String(v ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
+const normDemoEmail = (v) => {
+  const s = String(v ?? '').trim().toLowerCase()
+  return s || null
+}
+
+function getLinkedDemoContacts(dealId, db) {
+  return (db.dealContacts ?? [])
+    .filter((dc) => dc.dealId === dealId)
+    .map((dc) => {
+      const contact = (db.contacts ?? []).find((c) => c.id === dc.contactId)
+      return contact ? { ...contact, role: dc.role ?? null } : null
+    })
+    .filter(Boolean)
+}
+
+const GENERIC_DEMO_SPEAKER = /^(speaker\s*\d*|participant\s*\d*|host|me|you|i|we|customer|prospect|client|unknown|rep|sales|agent|note|email|call|meeting)$/i
+
+function demoUnrecognizedSpeakers(interactions, linkedContacts) {
+  const seen = new Map()
+  for (const interaction of interactions) {
+    for (const line of String(interaction.content ?? '').split('\n')) {
+      const match = line.match(/^\s*([A-Za-z][A-Za-z .'-]{0,48}?)\s*:/)
+      if (!match) continue
+      const label = match[1].trim().replace(/\s+/g, ' ')
+      if (!label || GENERIC_DEMO_SPEAKER.test(label) || label.split(' ').length > 4) continue
+      const norm = normDemoText(label)
+      const isLinked = linkedContacts.some((c) => normDemoText(c.name) === norm)
+      if (!isLinked && !seen.has(norm)) seen.set(norm, label)
+    }
+  }
+  return [...seen.values()]
 }
 
 function save(next) {
@@ -579,7 +654,7 @@ function save(next) {
 }
 
 export function resetDemoData() {
-  cache = seed()
+  cache = { ...samplePortfolio(), briefs: {} }
   save(cache)
 }
 
@@ -610,15 +685,29 @@ export const demo = {
     const interactions = [...db.interactions].sort(byDateDesc)
 
     const weekAgo = Date.now() - 7 * 864e5
+    const atRiskList = deals.filter((d) => d.status === 'At Risk')
+    const priorityDeals = [...deals]
+      .filter((d) => ['At Risk', 'Stalled'].includes(d.status))
+      .sort((a, b) => (b.openObjections ?? 0) - (a.openObjections ?? 0) || b.value - a.value)
+      .slice(0, 8)
+      .map((d) => ({
+        ...d,
+        reasons: db.objections
+          .filter((o) => o.dealId === d.id && o.status === 'open')
+          .slice(0, 2)
+          .map((o) => o.label),
+      }))
     return {
       metrics: {
         totalDeals: deals.length,
         pipelineValue: openDeals.reduce((sum, d) => sum + d.value, 0),
-        atRiskDeals: deals.filter((d) => d.status === 'At Risk').length,
+        atRiskDeals: atRiskList.length,
+        valueAtRisk: atRiskList.reduce((sum, d) => sum + d.value, 0),
         recentActivity: interactions.filter((i) => new Date(i.date).getTime() >= weekAgo).length,
         wonValue: deals.filter((d) => d.stage === 'Closed Won').reduce((s, d) => s + d.value, 0),
       },
       deals: deals.sort((a, b) => new Date(b.lastInteractionAt) - new Date(a.lastInteractionAt)),
+      priorityDeals,
       interactions: interactions.slice(0, 6).map((i) => ({
         ...i,
         company: deals.find((d) => d.id === i.dealId)?.company ?? 'Unknown',
@@ -649,11 +738,15 @@ export const demo = {
       err.status = 404
       throw err
     }
+    const interactions = db.interactions.filter((i) => i.dealId === id).sort(byDateDesc)
+    const contacts = getLinkedDemoContacts(id, db)
     return {
       ...dealWithMeta(deal, db),
-      interactions: db.interactions.filter((i) => i.dealId === id).sort(byDateDesc),
+      interactions,
       concerns: db.concerns.filter((c) => c.dealId === id),
       objections: db.objections.filter((o) => o.dealId === id),
+      contacts,
+      unrecognizedSpeakers: demoUnrecognizedSpeakers(interactions, contacts),
     }
   },
 
@@ -680,6 +773,117 @@ export const demo = {
     return dealWithMeta(deal, db)
   },
 
+  async updateDeal(id, body) {
+    await delay(260)
+    const db = load()
+    const deal = db.deals.find((d) => d.id === id)
+    if (!deal) {
+      const err = new Error('Deal not found')
+      err.status = 404
+      throw err
+    }
+    if (body.company_name !== undefined || body.company !== undefined) {
+      deal.company = String(body.company_name ?? body.company).trim()
+    }
+    if (body.deal_value !== undefined || body.value !== undefined) {
+      deal.value = Number(body.deal_value ?? body.value) || 0
+    }
+    if (body.stage !== undefined) deal.stage = body.stage
+    if (body.status !== undefined) deal.status = body.status
+    if (body.industry !== undefined) deal.industry = body.industry ?? ''
+    if (body.location !== undefined) deal.location = body.location ?? ''
+    if (body.employees !== undefined) deal.employees = body.employees ?? ''
+    if (body.website !== undefined) deal.website = body.website ?? ''
+    if (body.summary !== undefined) deal.summary = body.summary ?? ''
+    if (body.health_score !== undefined || body.healthScore !== undefined) {
+      const nextHealth = body.health_score !== undefined ? body.health_score : body.healthScore
+      deal.healthScore = nextHealth === null || nextHealth === '' ? null : Number(nextHealth)
+    }
+    deal.updatedAt = new Date().toISOString()
+    save(db)
+    return {
+      ...dealWithMeta(deal, db),
+      recordedStatus: deal.status,
+      interactions: db.interactions.filter((i) => i.dealId === id).sort(byDateDesc),
+      concerns: db.concerns.filter((c) => c.dealId === id),
+      objections: db.objections.filter((o) => o.dealId === id),
+    }
+  },
+
+  async updateConcern(dealId, concernId, body) {
+    await delay(180)
+    const db = load()
+    const concern = db.concerns.find((c) => c.dealId === dealId && c.id === concernId)
+    if (!concern) {
+      const err = new Error('Concern not found')
+      err.status = 404
+      throw err
+    }
+    if (body.status !== undefined) concern.status = body.status
+    if (body.label !== undefined) concern.label = body.label
+    if (body.detail !== undefined) concern.detail = body.detail
+    if (body.owner_id !== undefined || body.owner !== undefined) concern.owner = body.owner ?? concern.owner ?? ''
+    if (body.due_date !== undefined || body.dueDate !== undefined) {
+      concern.dueDate = body.due_date !== undefined ? body.due_date : body.dueDate
+    }
+    concern.updatedAt = new Date().toISOString()
+    save(db)
+    return { ...concern }
+  },
+
+  async updateObjection(dealId, objectionId, body) {
+    await delay(180)
+    const db = load()
+    const objection = db.objections.find((o) => o.dealId === dealId && o.id === objectionId)
+    if (!objection) {
+      const err = new Error('Objection not found')
+      err.status = 404
+      throw err
+    }
+    if (body.status !== undefined) objection.status = body.status
+    if (body.label !== undefined) objection.label = body.label
+    if (body.detail !== undefined) objection.detail = body.detail
+    if (body.owner_id !== undefined || body.owner !== undefined) {
+      objection.owner = body.owner ?? objection.owner ?? ''
+    }
+    if (body.due_date !== undefined || body.dueDate !== undefined) {
+      objection.dueDate = body.due_date !== undefined ? body.due_date : body.dueDate
+    }
+    objection.updatedAt = new Date().toISOString()
+    if (body.status === 'resolved') objection.resolvedAt = objection.updatedAt
+    save(db)
+    return { ...objection }
+  },
+
+  async updateCommitment(dealId, commitmentId, body) {
+    await delay(150)
+    const db = load()
+    db.commitments ??= []
+    const commitment = db.commitments.find((c) => c.dealId === dealId && c.id === commitmentId)
+    if (!commitment) {
+      const err = new Error('Commitment not found')
+      err.status = 404
+      throw err
+    }
+    if (body.status !== undefined) commitment.status = body.status
+    if (body.label !== undefined) commitment.label = body.label
+    if (body.detail !== undefined) commitment.detail = body.detail
+    if (body.due_date !== undefined || body.dueDate !== undefined) {
+      commitment.dueDate = body.due_date !== undefined ? body.due_date : body.dueDate
+    }
+    commitment.updatedAt = new Date().toISOString()
+    save(db)
+    return { ...commitment }
+  },
+
+  async updateWorkspaceTimezone(timezone) {
+    await delay(100)
+    const db = load()
+    db.workspaceTimezone = timezone
+    save(db)
+    return { workspace_timezone: timezone }
+  },
+
   async addInteraction(dealId, body) {
     await delay(400)
     const db = load()
@@ -701,12 +905,101 @@ export const demo = {
       tags: body.tags || [],
     }
     db.interactions.unshift(item)
+    if (db.briefs?.[dealId]) {
+      db.briefs[dealId] = {
+        ...db.briefs[dealId],
+        status: 'stale',
+        isStale: true,
+      }
+    }
     save(db)
     return item
   },
 
-  async briefing(dealId) {
-    await delay(900)
+  async getDealDiff(dealId) {
+    await delay(100)
+    const db = load()
+    const interactions = db.interactions
+      .filter((i) => i.dealId === dealId)
+      .sort((a, b) => new Date(a.date) - new Date(b.date))
+    const meetings = interactions.filter((i) => i.type === 'call' || i.type === 'meeting')
+    if (meetings.length < 2) {
+      return {
+        deal_id: dealId,
+        has_baseline: false,
+        anchor_type: 'none',
+        anchor_at: null,
+        anchor_interaction_id: null,
+        message: 'First meeting — no previous baseline yet.',
+        new_interactions: [],
+        opened_concerns: [],
+        resolved_concerns: [],
+        opened_objections: [],
+        resolved_objections: [],
+        opened_commitments: [],
+        completed_commitments: [],
+        deal_changes: [],
+      }
+    }
+    const anchor = meetings[meetings.length - 2]
+    const anchorTs = new Date(anchor.date).getTime()
+    const newInteractions = interactions
+      .filter((i) => new Date(i.date).getTime() > anchorTs)
+      .map((i) => ({ id: i.id, interaction_type: i.type, title: i.title, timestamp: i.date }))
+    return {
+      deal_id: dealId,
+      has_baseline: true,
+      anchor_type: 'previous_meeting',
+      anchor_at: anchor.date,
+      anchor_interaction_id: anchor.id,
+      message: `${newInteractions.length} change${newInteractions.length === 1 ? '' : 's'} since previous meeting.`,
+      new_interactions: newInteractions,
+      opened_concerns: [],
+      resolved_concerns: [],
+      opened_objections: [],
+      resolved_objections: [],
+      opened_commitments: [],
+      completed_commitments: [],
+      deal_changes: [],
+    }
+  },
+
+  async uploadTranscript(dealId, { file = null, content = '', type = 'call', title = '' } = {}) {
+    let raw = content
+    if (file) {
+      if (file.size > 256 * 1024) {
+        const err = new Error('Transcript exceeds maximum size of 256 KB.')
+        err.status = 413
+        throw err
+      }
+      raw = await file.text()
+    } else if (new TextEncoder().encode(raw).length > 256 * 1024) {
+      const err = new Error('Transcript exceeds maximum size of 256 KB.')
+      err.status = 413
+      throw err
+    }
+    const cleaned = raw
+      .replace(/\r\n/g, '\n')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('WEBVTT') && !l.includes('-->') && !/^\d+$/.test(l))
+      .map((l) => l.replace(/<v(?:\.[^>\s]+)*\s+([^>]+)>/i, '$1: ').replace(/<\/?[^>]+>/g, '').trim())
+      .filter(Boolean)
+      .join('\n')
+    if (!cleaned) {
+      const err = new Error('Transcript contains no readable dialogue after parsing.')
+      err.status = 422
+      throw err
+    }
+    return demo.addInteraction(dealId, {
+      type: type === 'meeting' ? 'meeting' : 'call',
+      title: title || cleaned.split('\n')[0].slice(0, 64),
+      content: cleaned,
+    })
+  },
+
+  async getBrief(dealId) {
+    await delay(120)
     const db = load()
     const deal = db.deals.find((d) => d.id === dealId)
     if (!deal) {
@@ -714,7 +1007,54 @@ export const demo = {
       err.status = 404
       throw err
     }
-    return buildBriefing(deal, db)
+    const interactions = db.interactions.filter((i) => i.dealId === dealId).sort(byDateDesc)
+    const sourceLatestId = interactions[0]?.id ?? null
+    const sourceCount = interactions.length
+    const existing = db.briefs?.[dealId]
+    if (
+      existing &&
+      existing.sourceLatestId === sourceLatestId &&
+      existing.sourceCount === sourceCount &&
+      existing.status !== 'stale'
+    ) {
+      return existing
+    }
+    const brief = {
+      ...buildBriefing(deal, db),
+      generationMode: 'deterministic',
+      status: 'ready',
+      isStale: false,
+      sourceLatestId,
+      sourceCount,
+    }
+    db.briefs ??= {}
+    db.briefs[dealId] = brief
+    save(db)
+    return brief
+  },
+
+  async briefing(dealId) {
+    await delay(420)
+    const db = load()
+    const deal = db.deals.find((d) => d.id === dealId)
+    if (!deal) {
+      const err = new Error('Deal not found')
+      err.status = 404
+      throw err
+    }
+    const interactions = db.interactions.filter((i) => i.dealId === dealId).sort(byDateDesc)
+    const brief = {
+      ...buildBriefing(deal, db),
+      generationMode: 'deterministic',
+      status: 'ready',
+      isStale: false,
+      sourceLatestId: interactions[0]?.id ?? null,
+      sourceCount: interactions.length,
+    }
+    db.briefs ??= {}
+    db.briefs[dealId] = brief
+    save(db)
+    return brief
   },
 
   async ask(dealId, question) {
@@ -733,12 +1073,234 @@ export const demo = {
     await delay(240)
     const db = load()
     const deals = db.deals.map((d) => dealWithMeta(d, db))
+    const interactions = [...db.interactions].sort(byDateDesc)
+    const memorySync = interactions.reduce(
+      (acc, i) => {
+        if (i.memoryStatus === 'pending') acc.pending += 1
+        else if (i.memoryStatus === 'failed') acc.failed += 1
+        else if (i.memoryStatus === 'not_configured') acc.notConfigured += 1
+        else acc.synced += 1
+        return acc
+      },
+      { synced: 0, pending: 0, failed: 0, notConfigured: 0 },
+    )
     return {
       deals,
       concerns: db.concerns,
       objections: db.objections,
-      interactions: [...db.interactions].sort(byDateDesc),
+      interactions,
+      memorySync,
     }
+  },
+
+  async getNudges() {
+    await delay(100)
+    const db = load()
+    const STALE_DAYS = 14
+    const nowMs = Date.now()
+    const cutoffMs = nowMs - STALE_DAYS * 24 * 60 * 60 * 1000
+    const todayStr = new Date().toISOString().slice(0, 10)
+    const closedStages = new Set(['closed won', 'closed lost'])
+    const activeDeals = db.deals.filter(
+      (d) =>
+        !closedStages.has(String(d.stage || '').toLowerCase()) &&
+        !['won', 'lost'].includes(String(d.status || '').toLowerCase()),
+    )
+    const byId = new Map(activeDeals.map((d) => [d.id, d]))
+    const items = []
+
+    for (const d of activeDeals) {
+      const ints = db.interactions.filter((i) => i.dealId === d.id).sort(byDateDesc)
+      const lastIso = ints[0]?.date ?? d.createdAt
+      if (lastIso && new Date(lastIso).getTime() < cutoffMs) {
+        const silentDays = Math.max(STALE_DAYS, Math.floor((nowMs - new Date(lastIso).getTime()) / 86400000))
+        items.push({
+          id: `stale-${d.id}`,
+          kind: 'stale_deal',
+          dealId: d.id,
+          companyName: d.company,
+          title: `No activity for ${silentDays} days`,
+          detail: `Last interaction was more than ${STALE_DAYS} days ago.`,
+          severity: 'medium',
+          occurredAt: lastIso,
+        })
+      }
+    }
+
+    for (const o of db.objections ?? []) {
+      const deal = byId.get(o.dealId)
+      if (!deal || o.status !== 'open' || String(o.severity || '').toLowerCase() !== 'high') continue
+      items.push({
+        id: `objection-${o.id}`,
+        kind: 'high_risk_objection',
+        dealId: deal.id,
+        companyName: deal.company,
+        title: o.label,
+        detail: o.quote || o.detail || 'Open high-risk objection.',
+        severity: 'high',
+        occurredAt: o.updatedAt || o.createdAt || new Date().toISOString(),
+      })
+    }
+
+    for (const c of db.commitments ?? []) {
+      const deal = byId.get(c.dealId)
+      if (!deal || c.status !== 'open' || !c.dueDate || c.dueDate >= todayStr) continue
+      const daysOverdue = Math.max(1, Math.floor((Date.parse(todayStr) - Date.parse(c.dueDate)) / 86400000))
+      items.push({
+        id: `commitment-${c.id}`,
+        kind: 'overdue_commitment',
+        dealId: deal.id,
+        companyName: deal.company,
+        title: `${c.direction === 'ours' ? 'Our commitment' : 'Customer commitment'} overdue (${daysOverdue}d)`,
+        detail: c.label,
+        severity: c.direction === 'ours' ? 'high' : 'medium',
+        occurredAt: c.updatedAt || c.createdAt || new Date().toISOString(),
+      })
+    }
+
+    items.sort((a, b) => Number(b.severity === 'high') - Number(a.severity === 'high') || String(b.occurredAt).localeCompare(String(a.occurredAt)))
+    return { staleDays: STALE_DAYS, count: items.length, items }
+  },
+
+  async listContacts({ search = '' } = {}) {
+    await delay(100)
+    const db = load()
+    const q = normDemoText(search)
+    return (db.contacts ?? [])
+      .filter((c) => !q || normDemoText(c.name).includes(q) || normDemoText(c.email).includes(q))
+      .map((c) => ({ ...c }))
+  },
+
+  async createContact(body) {
+    await delay(160)
+    const db = load()
+    db.contacts ??= []
+    const email = normDemoEmail(body.email)
+    const normName = normDemoText(body.name)
+    const normComp = normDemoText(body.company_name ?? body.companyName)
+    let existing = null
+    if (email) {
+      existing = db.contacts.find((c) => normDemoEmail(c.email) === email)
+    } else if (normName && normComp) {
+      existing = db.contacts.find(
+        (c) => normDemoText(c.name) === normName && normDemoText(c.companyName) === normComp,
+      )
+    }
+    if (existing) return { ...existing }
+    const created = {
+      id: uid('con-person'),
+      name: String(body.name).trim(),
+      email,
+      companyName: body.company_name ?? body.companyName ?? null,
+      title: body.title ?? null,
+      phone: body.phone ?? null,
+    }
+    db.contacts.push(created)
+    save(db)
+    return { ...created }
+  },
+
+  async updateContact(contactId, body) {
+    await delay(160)
+    const db = load()
+    const contact = (db.contacts ?? []).find((c) => c.id === contactId)
+    if (!contact) {
+      const err = new Error('Contact not found')
+      err.status = 404
+      throw err
+    }
+    if (body.name !== undefined) contact.name = String(body.name).trim()
+    if (body.email !== undefined) {
+      const nextEmail = normDemoEmail(body.email)
+      if (
+        nextEmail &&
+        (db.contacts ?? []).some((c) => c.id !== contactId && normDemoEmail(c.email) === nextEmail)
+      ) {
+        const err = new Error('Another contact in this workspace already uses this email')
+        err.status = 409
+        throw err
+      }
+      contact.email = nextEmail
+    }
+    if (body.company_name !== undefined || body.companyName !== undefined) {
+      contact.companyName = body.company_name ?? body.companyName ?? null
+    }
+    if (body.title !== undefined) contact.title = body.title ?? null
+    if (body.phone !== undefined) contact.phone = body.phone ?? null
+    save(db)
+    return { ...contact }
+  },
+
+  async listDealContacts(dealId) {
+    await delay(100)
+    return getLinkedDemoContacts(dealId, load())
+  },
+
+  async linkDealContact(dealId, body) {
+    await delay(160)
+    const db = load()
+    const deal = db.deals.find((d) => d.id === dealId)
+    if (!deal) {
+      const err = new Error('Deal not found')
+      err.status = 404
+      throw err
+    }
+    db.contacts ??= []
+    db.dealContacts ??= []
+    let contact = null
+    if (body.contact_id) {
+      contact = db.contacts.find((c) => c.id === body.contact_id)
+      if (!contact) {
+        const err = new Error('Contact not found')
+        err.status = 404
+        throw err
+      }
+    } else {
+      const email = normDemoEmail(body.email)
+      const companyName = body.company_name ?? body.companyName ?? deal.company
+      const normName = normDemoText(body.name)
+      const normComp = normDemoText(companyName)
+      if (email) {
+        contact = db.contacts.find((c) => normDemoEmail(c.email) === email)
+      } else if (normName && normComp) {
+        contact = db.contacts.find(
+          (c) => normDemoText(c.name) === normName && normDemoText(c.companyName) === normComp,
+        )
+      }
+      if (!contact) {
+        contact = {
+          id: uid('con-person'),
+          name: String(body.name).trim(),
+          email,
+          companyName,
+          title: body.title ?? null,
+          phone: body.phone ?? null,
+        }
+        db.contacts.push(contact)
+      }
+    }
+    const existingLink = db.dealContacts.find(
+      (dc) => dc.dealId === dealId && dc.contactId === contact.id,
+    )
+    if (existingLink) {
+      if (body.role !== undefined) existingLink.role = body.role ?? null
+    } else {
+      db.dealContacts.push({ dealId, contactId: contact.id, role: body.role ?? null })
+    }
+    save(db)
+    const role = db.dealContacts.find(
+      (dc) => dc.dealId === dealId && dc.contactId === contact.id,
+    )?.role ?? null
+    return { ...contact, role }
+  },
+
+  async unlinkDealContact(dealId, contactId) {
+    await delay(140)
+    const db = load()
+    db.dealContacts = (db.dealContacts ?? []).filter(
+      (dc) => !(dc.dealId === dealId && dc.contactId === contactId),
+    )
+    save(db)
   },
 }
 

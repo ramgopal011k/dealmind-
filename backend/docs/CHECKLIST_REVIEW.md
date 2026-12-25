@@ -6,7 +6,7 @@
 | --- | --- |
 | Hosted backend and demo mode | The [Vercel dashboard](https://dealmind-peach.vercel.app/) loaded against the live API. This deployment uses Supabase and a same-origin API. The frontend source still defaults to localhost for local development. |
 | SPA refresh | A direct visit to a nested deal URL loaded the React app and displayed its live “Deal not found” state for the nonexistent deal ID. The deployment serves the SPA through FastAPI. The deployment wrapper and build configuration are local staging files, and the repository has no Dockerfile. |
-| Branches and contracts | GitHub's `frontend` commit `9a21768` is an ancestor of `codex/dealmind-backend` at `ded0ddb`, with an empty frontend diff. Both the frontend proposal in `docs/API_CONTRACT.md` and the implemented contract in `backend/docs/API_CONTRACT.md` exist on the backend branch. |
+| Branches and contracts | GitHub's `frontend` and `codex/dealmind-backend` branches were already aligned when the private-account work began. The [API contract](../../docs/API_CONTRACT.md) combines the frontend requirements and implemented backend behavior. |
 | Hosted authentication and providers | The deployed link opens without Vercel sign-in. The app still lacks user accounts, roles, and per-user limits. Production has a Groq secret for briefings and Q&A. Hindsight was tested locally and production uses the saved interaction history. |
 
 ## Frontend findings

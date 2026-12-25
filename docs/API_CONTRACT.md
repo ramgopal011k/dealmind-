@@ -1,251 +1,67 @@
-# DealMind — API Contract (Frontend ↔ Backend)
+# DealMind API contract
 
-Status: **proposed by the frontend, ready for backend agreement.**
-Owner of the frontend side: `frontend/src/services/api.js` (all network calls live there — no URLs in components).
+This contract describes the FastAPI endpoints on the private-accounts branch and the requirements of the React client. See [workspace isolation](ISOLATION.md) for migration and access checks and the [frontend analysis](../backend/docs/FRONTEND_ANALYSIS.md) for the screen and component inventory.
 
-The frontend already works end-to-end without a backend (labelled demo mode). As soon as the
-backend answers `GET /api/health`, every screen switches to live data automatically — there is no
-build step or config change beyond `VITE_API_BASE_URL`.
+## Connection and conventions
 
----
+- The frontend uses `VITE_API_BASE_URL` and defaults to `http://localhost:8000`. The deployed Vercel build uses a same-origin API. FastAPI provides interactive docs at `/docs` and OpenAPI at `/openapi.json`.
+- The API accepts JSON. The health endpoint is public. All account data endpoints require a verified Supabase bearer token and an active workspace profile. See [sign-in and account setup](AUTH.md). CORS allows configured frontend origins, `GET`, `POST`, `PATCH`, and `DELETE`, and the `Authorization` and `Content-Type` request headers. Set `CORS_ORIGINS` to a comma-separated list of origins including ports.
+- The public `/demo` route uses fictional data stored in the browser and never falls back from a private API request. The live adapter normalizes camelCase and snake_case response fields and converts record IDs to strings for links and timeline matching.
+- Money values are INR numbers. Deal and interaction IDs are UUID strings in requests and responses, including finding and risk `source_interaction_ids`. Demo IDs such as `deal-acme` and `INT-1046` belong to separate browser fixtures. Response timestamps are ISO 8601 UTC.
 
-## 1. Connection & conventions
+## Endpoints
 
-| Item | Value |
+| Method and path | Request body | Success |
+| --- | --- | --- |
+| `GET /api/health` | None | 200, `{"status":"ok","service":"DealMind API"}` |
+| `GET /api/me` | None | 200, authenticated profile `id`, `workspace_id`, `workspace_name`, `email`, `full_name`, and `role` |
+| `GET /api/dashboard` | None | 200, `metrics`, `deals`, `interactions`, `pipeline`, and `priority_deals` |
+| `GET /api/intelligence` | None | 200, portfolio `deals`, `concerns`, `objections`, recent `interactions`, and `memory_sync` counts |
+| `GET /api/deals?search=acme` | None | 200, newest-created deals first. Optional case-insensitive search by company or owner. |
+| `POST /api/deals` | `{"company":"Acme","value":25000,"stage":"Discovery","status":"New"}` | 201, deal summary |
+| `GET /api/deals/{deal_id}` | None | 200, summary with `interactions`, `concerns`, `objections`, and `risks` |
+| `GET /api/deals/{deal_id}/interactions` | None | 200, original interactions in insertion order |
+| `POST /api/deals/{deal_id}/interactions` | `{"type":"call","title":"Security review","content":"The buyer asked about security."}` | 201, saved interaction |
+| `GET` and `POST /api/deals/{deal_id}/notes` | Same as interactions | Aliases for the list and create routes |
+| `GET /api/deals/{deal_id}/risks` | None | 200, risk signals with source IDs |
+| `POST /api/deals/{deal_id}/briefing` | None | 200, meeting briefing with citations |
+| `POST /api/deals/{deal_id}/ask` | `{"question":"Why was the purchase postponed?"}` | 200, answer and evidence |
+
+List and object responses are returned directly. The frontend also accepts response envelopes such as `{"deals": [...]}` and `{"deal": {...}}` where its adapter supports them. Empty arrays use `[]`.
+
+## Deals, interactions, and dashboard
+
+- Deal creation accepts `company` or `company_name`, and `value` or `deal_value`. The live frontend sends `company`, `value`, `stage`, and `status`. Optional fields are `owner_id` (also accepted as `owner`), `industry`, `location`, `employees`, `website`, `summary`, and `health_score`. The API rejects undeclared fields, including attempts to supply `workspace_id`. Values are nonnegative with up to two decimal places and ten digits before the decimal. Responses include the normalized fields, `id`, `created_at`, `updated_at`, and `owner_name` when assigned.
+- Summaries also include `currency` (INR), `recorded_status`, `last_interaction_at`, `interaction_count`, `open_concerns`, `open_objections`, and `risk_level`. High-risk open deals display `At Risk` and retain the entered status in `recorded_status`. The other risk levels are `Low` and `Medium`.
+- Interaction creation accepts `type` or `interaction_type` (default `note`), an optional `title`, and `content` of up to 10,000 characters. Optional `date` is an ISO 8601 date-time with a timezone. The server uses the current time when it is omitted. Responses include `id`, `deal_id`, `interaction_type`, `title`, `content`, `timestamp`, `memory_status`, and `memory_sync_status`. The latter reports the external sync state (`pending`, `synced`, `failed`, or `not_configured`). For `not_configured`, the UI badge reports `synced` to indicate availability in the original-record fallback.
+- Dashboard metrics are `total_deals`, open `pipeline_value`, `at_risk_deals`, `value_at_risk` for high-risk open deals, `recent_activity` over seven days, and `won_value`. The dashboard returns up to six recent interactions with `company_name`, stage totals, and up to eight priority deals with their risk reasons. Priorities sort by severity, open objections, and deal value.
+- Intelligence adds `deal_id` to portfolio concern and objection signals, returns the 50 latest interactions, and reports lifetime interaction counts by external memory state in `memory_sync`. A memory service that was never configured counts separately from successful syncs. The Intelligence screen uses the workspace-specific endpoint for deals, concerns, objections, interactions, and `memory_sync`. The dashboard adapter displays `value_at_risk` and `priority_deals`.
+- Risk cues include possible unresolved objections, negative feedback, at least two interactions mentioning delays in 30 days, and follow-up gaps over 14 days on open deals. A generic use of “blocked” does not trigger an objection. An explicit resolution for a recognized topic clears that topic. The entered deal status remains available in `recorded_status` regardless of computed risk. Review heuristic cues against the cited interactions.
+
+## Briefing and Q&A
+
+A briefing returns `deal_id`, `generated_at`, `risk_level`, `customer_overview`, `previous_concerns`, `unresolved_objections`, `recent_developments`, `suggested_questions`, `recommendations`, `references`, and `supporting_interaction_ids`. Briefing risk levels are `low`, `medium`, and `high`. Concerns and objections have a `label` and `source_interaction_ids`. Developments, questions, and recommendations are string arrays.
+
+Q&A accepts a nonempty question of up to 2,000 characters. The response contains `deal_id`, `answer`, `evidence`, and `supporting_interaction_ids`. An unsupported question receives `The available records do not establish the answer.` with empty evidence arrays.
+
+Evidence and reference objects contain `interaction_id`, `quote`, `date`, and `type`. The backend checks quote text and IDs against original notes from the deal. It can match typographic hyphens and quotes and then returns the stored characters. Individual unsupported findings or suggestions are omitted when other evidence survives validation. Suggestions are advice. The context includes up to 20 original interactions within a 60,000-byte interaction-content budget. When configured, Hindsight can prioritize relevant originals from the same deal alongside recent records.
+
+Citation IDs must match the corresponding timeline record so the frontend can jump to it. The adapter accepts either an ID string or an evidence object. Q&A uses plain text, with newline-separated paragraphs and lines beginning with `• ` for bullets.
+
+## Errors and configuration
+
+Missing deals return 404 with `{"detail":"Deal not found"}`. Validation errors return 422. Groq throttling returns 429 and includes `Retry-After` when Groq supplies a valid delay. Within the request budget, the backend can retry once after a delay of up to two seconds or after Groq reports malformed generated JSON. Database and other Groq availability errors return 503. Invalid AI formatting or a response with evidence that all fails verification returns 502. Briefing and Q&A requests with interaction history require a Groq key.
+
+## Deal and interaction values
+
+The frontend and backend use these deal and timeline values.
+
+| Field | Values |
 | --- | --- |
-| Base URL | `VITE_API_BASE_URL` (default `http://localhost:8000`), no trailing slash |
-| Content type | `application/json` for requests and responses |
-| CORS | Must allow the frontend origin (e.g. `http://localhost:5173`) with `GET, POST, OPTIONS` and `Content-Type, Accept` headers |
-| Auth | None for the hackathon build. Frontend sends no credentials. |
-| Errors | Non-2xx with `{ "detail": "human readable message" }` (FastAPI default). Frontend shows `detail` to the user. |
-| Naming | Frontend sends **camelCase**. It accepts camelCase **or** snake_case in responses (both are normalised in `api.js`). |
-| Money | Deal `value` is a number in INR (whole rupees). Frontend formats with `en-IN` grouping (`₹15,00,000`). |
+| Deal stage | Discovery, Qualification, Proposal, Negotiation, Closed Won, Closed Lost |
+| Deal status | New, On Track, At Risk, Stalled, Won, Lost |
+| Interaction type | `note`, `call`, `email`, `meeting` |
 
-### Health probe (required)
+An owner must be a profile in the current workspace. An unassigned owner or unscored deal can use `null`. Health scores range from 0 to 100. The current frontend adapter displays zero as unscored. The UI can also display optional interaction author, duration in minutes, and tags.
 
-```
-GET /api/health        (falls back to /health)
-→ 200 { "status": "ok" }
-```
-
-The frontend probes this once at startup with a 1.8 s timeout. No 2xx answer → **Demo mode**
-(amber banner, fictional sample data stored in `localStorage`). It re-probes on "Retry" / "Test".
-If a later live request fails at the network level, the app drops to demo mode and says so.
-
----
-
-## 2. Endpoints
-
-### 2.1 `GET /api/dashboard`
-
-Aggregates for the dashboard. If `metrics` is omitted the frontend derives counts from `deals`;
-if `pipeline` is omitted the stage breakdown is empty, so please send it.
-
-```json
-{
-  "metrics": {
-    "totalDeals": 8,
-    "pipelineValue": 11365000,
-    "atRiskDeals": 3,
-    "recentActivity": 4
-  },
-  "deals": [ /* Deal[] — all deals; frontend picks recent 6, open count, at-risk list */ ],
-  "interactions": [ /* Interaction[] — most recent first, with "company" and "dealId" */ ],
-  "pipeline": [
-    { "stage": "Discovery", "count": 2, "value": 1400000 },
-    { "stage": "Proposal", "count": 3, "value": 4645000 },
-    { "stage": "Negotiation", "count": 2, "value": 5350000 },
-    { "stage": "Closed Won", "count": 1, "value": 650000 }
-  ]
-}
-```
-
-- `metrics.pipelineValue` = sum of open deals (exclude `Closed Won`, `Closed Lost`).
-- `metrics.recentActivity` = interactions in the last 7 days.
-- Each item in `interactions` may include `"company": "Acme Technologies"` for display.
-
-### 2.2 `GET /api/deals?search=`
-
-Optional `search` query (company / owner). Response: `{ "deals": Deal[] }` (a bare array is also accepted).
-
-### 2.3 `POST /api/deals`
-
-Request (all fields validated on the frontend before sending):
-
-```json
-{ "company": "Acme Technologies", "value": 1500000, "stage": "Proposal", "status": "At Risk" }
-```
-
-Response `201`: `{ "deal": Deal }` (or the deal object directly). **`id` is required** — the frontend
-navigates to `/deals/:id` after creation.
-
-- `stage` ∈ `Discovery | Qualification | Proposal | Negotiation | Closed Won | Closed Lost`
-- `status` ∈ `New | On Track | At Risk | Stalled | Won | Lost`
-
-### 2.4 `GET /api/deals/:id`
-
-Response `200`: `{ "deal": DealDetail }` where `DealDetail` = `Deal` + `interactions`, `concerns`, `objections`.
-Response `404` → the UI shows **Deal not found**.
-
-### 2.5 `GET /api/deals/:id/interactions` *(optional)*
-
-`{ "interactions": Interaction[] }`. Implemented in `api.js` for completeness; the deal-detail screen
-reads `interactions` from `GET /api/deals/:id`.
-
-### 2.6 `POST /api/deals/:id/interactions`
-
-Request:
-
-```json
-{ "type": "note", "title": "Legal needs the pen-test summary", "content": "Sandeep needs ...", "date": "2026-12-17T10:00:00Z" }
-```
-
-- `type` ∈ `note | call | email | meeting`
-- `title` and `date` are optional (`title` is derived from the first line of `content`). Server should
-  default `date` to now, `author` to the current user, `memoryStatus` to `"pending"`.
-- Response `201`: `{ "interaction": Interaction }`.
-
-After a successful POST the frontend **re-fetches `GET /api/deals/:id`** to render the persisted timeline.
-
-### 2.7 `POST /api/deals/:id/briefing`
-
-No request body. The backend generates the briefing from the deal's stored interactions/concerns/objections.
-
-Response `200` — `Briefing`:
-
-```json
-{
-  "generatedAt": "2026-12-17T10:42:00Z",
-  "riskLevel": "high",
-  "headline": "Acme Technologies is at risk: 3 open objections and 4 tracked concerns.",
-  "customerOverview": "Acme Technologies is a enterprise SaaS account in Proposal stage worth ₹15,00,000 …",
-  "previousConcerns": [
-    { "id": "c1", "label": "Security & compliance sign-off", "detail": "SOC 2 Type II + ISO 27001 required.", "severity": "critical", "status": "open", "sourceInteractionIds": ["INT-1042", "INT-1044"] }
-  ],
-  "recentDevelopments": ["Champion confirms a 10-seat pilot path — Priya confirmed …"],
-  "unresolvedObjections": [
-    { "id": "o1", "label": "No legal review without SOC 2 Type II + ISO 27001 evidence", "sourceInteractionIds": ["INT-1042"] }
-  ],
-  "suggestedQuestions": ["What evidence does their security team still need?"],
-  "recommendations": ["Walk in with the SOC 2 Type II report, ISO 27001 certificate …"],
-  "references": [
-    { "interactionId": "INT-1046", "date": "2026-12-11T12:00:00Z", "type": "email", "quote": "Priya confirmed a 10-seat pilot …" }
-  ]
-}
-```
-
-Accepted aliases (snake_case): `generated_at`, `risk_level`, `customer_overview`, `previous_concerns`,
-`recent_developments`, `unresolved_objections`, `suggested_questions`, `source_interaction_ids`,
-`interaction_id`.
-
-- `riskLevel` ∈ `high | medium | low` (drives the badge).
-- String items are tolerated for `previousConcerns` / `unresolvedObjections` / `recentDevelopments`.
-- `references[].interactionId` **must match `Interaction.id`** on the deal so citation chips can jump to
-  and highlight the timeline entry.
-
-### 2.8 `POST /api/deals/:id/ask`
-
-Request: `{ "question": "Why was the purchase postponed?" }`
-
-Response `200`:
-
-```json
-{
-  "answer": "The purchase was postponed because new vendor spend is frozen …\n• …",
-  "confidence": "high",
-  "evidence": [
-    { "interactionId": "INT-1045", "date": "2026-12-02T17:00:00Z", "type": "call", "snippet": "Priya called to say new vendor spend is frozen …" }
-  ]
-}
-```
-
-- `answer` is plain text. Newlines start new paragraphs; lines beginning with `• ` render as bullets.
-- `evidence` items may be plain interaction-ID strings instead of objects.
-- Accepted aliases: `response`/`text`/`message` for answer; `sources`/`citations` for evidence.
-
-### 2.9 `GET /api/intelligence` *(optional — powers fuller `/intelligence` page)*
-
-```json
-{
-  "deals": [ /* Deal[] with openObjections count */ ],
-  "concerns": [ /* Concern[] across deals */ ],
-  "objections": [ /* Objection[] across deals */ ],
-  "interactions": [ /* Interaction[] across deals */ ]
-}
-```
-
-If absent, the page calls `GET /api/deals` only: "Deals needing attention" still works, while
-"Recurring concerns" and "Memory health" show an honest "needs `/api/intelligence`" state.
-
----
-
-## 3. Object shapes
-
-### Deal
-| Field | Type | Notes |
-| --- | --- | --- |
-| `id` | string | required, URL-safe |
-| `company` | string | required |
-| `value` | number | INR |
-| `currency` | string | optional, default `"INR"` |
-| `stage` | string | see enum above |
-| `status` | string | see enum above |
-| `owner` | string | optional |
-| `industry`, `location`, `employees`, `website` | string | optional, shown in the deal header |
-| `summary` | string | optional one-liner shown under the header and on at-risk cards |
-| `healthScore` | number 0–100 | optional; drives the health bar (hidden as "not scored yet" if absent) |
-| `createdAt` | ISO date | optional |
-| `lastInteractionAt` | ISO date | optional; derived from latest interaction when possible |
-| `interactionCount` | number | optional; shown on the Deals table |
-| `openObjections` | number | optional; shown on at-risk cards |
-
-Accepted snake_case: `company_name`, `deal_value`, `deal_stage`, `deal_status`, `owner_name`,
-`health_score`, `created_at`, `last_interaction_at`, `interaction_count`, `open_objections`.
-
-### Interaction
-| Field | Type | Notes |
-| --- | --- | --- |
-| `id` | string | required (e.g. `INT-1045` or a UUID — both display fine) |
-| `dealId` | string | required in lists |
-| `type` | string | `note \| call \| email \| meeting` |
-| `date` | ISO date | when the interaction happened |
-| `title` | string | short headline |
-| `content` | string | full text |
-| `author` | string | optional |
-| `duration` | number | minutes, optional (calls/meetings) |
-| `tags` | string[] | optional |
-| `memoryStatus` | string | `synced \| pending \| failed` (defaults to `synced` if omitted) |
-
-### Concern
-`id`, `label`, `detail`, `category` (`security | budget | commercial | champion | compliance | general`),
-`severity` (`critical | high | medium | low`), `status` (`open | resolved`), `raisedAt`, `sourceInteractionIds[]`.
-
-### Objection
-`id`, `label`, `status` (`open | resolved`), `raisedAt`, `owner`, `sourceInteractionIds[]`.
-
----
-
-## 4. Seed data the demo expects
-
-The primary demonstration account should exist as `deal-acme` (or be created through the UI):
-
-- **Company:** Acme Technologies · **Value:** ₹15,00,000 · **Stage:** Proposal · **Status:** At Risk
-- **Concerns:** security & compliance sign-off (SOC 2 Type II, ISO 27001, pen-test summary), India data residency, budget frozen until Q1 FY27, 12-month termination-for-convenience request.
-- **Interactions (oldest → newest):** discovery call → security questionnaire email → demo + procurement → security review stalled note → call postponing purchase to Q1 FY27 → email confirming a 10-seat pilot path → internal Q4 coverage note.
-- **Memory statuses:** at least one `synced`, one `pending`, one `failed` so the timeline shows all three states.
-- A few other deals across Discovery / Negotiation / Closed Won, at least two more `At Risk` / `Stalled`.
-
-`frontend/src/services/demo.js` contains the exact seed used in demo mode and can be used as a
-fixture reference.
-
----
-
-## 5. Not in the contract yet (not implemented in the UI)
-
-- `PATCH /api/deals/:id` — editing deal value/stage/status.
-- `PATCH /api/deals/:id/objections/:objectionId` — resolving objections.
-- `GET /api/notifications` — alerts (bell shows an honest "not connected" popover).
-- Auth / user profile / seats — the user shown ("Rhea Kapoor") is static.
-- Interaction edit/delete, attachments, pagination.
-
-Any of these can be added later; the UI marks them as unavailable instead of faking them.
+The [browser demo fixtures](../frontend/src/services/demo.js) show the sample portfolio and timeline. Acme Technologies is a ₹15,00,000 Proposal-stage deal marked At Risk. Its fixtures cover security sign-off, data residency, budget postponement, and a pilot follow-up. The portfolio includes deals across stages and timeline examples for synced, pending, and failed memory states.

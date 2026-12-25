@@ -1,0 +1,26 @@
+# Secrets and local environment
+.env
+.env.*
+
+# Python caches and virtualenvs
+.venv/
+venv/
+.tools/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local databases
+*.sqlite3*
+*.db
+
+# Version control, tests, and docs
+.git/
+.gitignore
+.dockerignore
+tests/
+docs/
+README.md

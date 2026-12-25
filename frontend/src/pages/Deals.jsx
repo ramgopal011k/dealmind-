@@ -13,7 +13,6 @@ import {
 } from 'lucide-react'
 import { useAsync } from '../lib/useAsync'
 import { useConnection } from '../lib/useConnection'
-import { createDeal, getDeals } from '../services/api'
 import {
   STAGES,
   STATUSES,
@@ -36,9 +35,10 @@ import {
   useToast,
 } from '../components/primitives'
 
-const FILTER_STAGES = ['All', 'Discovery', 'Proposal', 'Negotiation', 'Closed Won']
+const FILTER_STAGES = ['All', ...STAGES]
 
 function CreateDealForm({ onClose }) {
+  const { path, api: { createDeal } } = useConnection()
   const navigate = useNavigate()
   const { push } = useToast()
   const [values, setValues] = useState({ company: '', value: '', stage: 'Discovery', status: 'New' })
@@ -75,7 +75,7 @@ function CreateDealForm({ onClose }) {
       })
       push({ title: 'Deal created', description: `${created.company} added to your pipeline.`, tone: 'success' })
       onClose()
-      if (created.id) navigate(`/deals/${created.id}`)
+      if (created.id) navigate(path(`/deals/${created.id}`))
     } catch (err) {
       setSubmitError(err.message || 'Could not create the deal.')
     } finally {
@@ -85,8 +85,8 @@ function CreateDealForm({ onClose }) {
 
   return (
     <form onSubmit={submit} noValidate>
-      <div className="space-y-3.5">
-        <Field label="Company name" htmlFor="company" hint="The account this opportunity belongs to.">
+      <div className="space-y-4">
+        <Field label="Company name" htmlFor="company" hint="The customer company this opportunity belongs to.">
           <input
             id="company"
             className="field"
@@ -96,17 +96,17 @@ function CreateDealForm({ onClose }) {
             aria-invalid={Boolean(errors.company)}
             autoComplete="off"
           />
-          {errors.company && <p className="text-[11px] text-[#fb9aa6]">{errors.company}</p>}
+          {errors.company && <p className="text-[12.5px] text-bad-ink">{errors.company}</p>}
         </Field>
 
         <Field label="Deal value (INR)" htmlFor="value" hint="Whole rupees. Indian grouping is applied automatically.">
           <div className="relative">
-            <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-[13px] text-ink-3">
+            <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[14px] text-ink-3">
               ₹
             </span>
             <input
               id="value"
-              className="field num pl-6"
+              className="field num pl-7"
               inputMode="numeric"
               placeholder="1500000"
               value={values.value}
@@ -115,12 +115,14 @@ function CreateDealForm({ onClose }) {
             />
           </div>
           {values.value && !errors.value && (
-            <p className="text-[11px] text-ink-3">{formatCurrency(Number(String(values.value).replace(/[,\s₹]/g, '')) || 0)}</p>
+            <p className="text-[12.5px] text-ink-3">
+              {formatCurrency(Number(String(values.value).replace(/[,\s₹]/g, '')) || 0)}
+            </p>
           )}
-          {errors.value && <p className="text-[11px] text-[#fb9aa6]">{errors.value}</p>}
+          {errors.value && <p className="text-[12.5px] text-bad-ink">{errors.value}</p>}
         </Field>
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-3.5">
           <Field label="Stage" htmlFor="stage">
             <select id="stage" className="field" value={values.stage} onChange={set('stage')}>
               {STAGES.map((s) => (
@@ -142,18 +144,18 @@ function CreateDealForm({ onClose }) {
         </div>
 
         {submitError && (
-          <div className="rounded-md border border-[#4d2229] bg-[#2a1417] px-2.5 py-2 text-[11.5px] text-[#fb9aa6]">
+          <div className="rounded-lg border border-bad-border bg-bad-soft px-3 py-2.5 text-[13px] text-bad-ink">
             {submitError}
           </div>
         )}
       </div>
 
-      <div className="mt-5 flex items-center justify-end gap-2 border-t border-line pt-3.5">
+      <div className="mt-6 flex items-center justify-end gap-2.5 border-t border-line pt-4">
         <button type="button" className="btn btn-ghost" onClick={onClose} disabled={submitting}>
           Cancel
         </button>
         <button type="submit" className="btn btn-primary" disabled={submitting}>
-          {submitting ? <Spinner className="size-3.5" /> : <Plus className="size-3.5" />}
+          {submitting ? <Spinner className="size-4" /> : <Plus className="size-4" />}
           {submitting ? 'Creating…' : 'Create deal'}
         </button>
       </div>
@@ -167,20 +169,20 @@ function SortHeader({ label, active, dir, onClick, className = '' }) {
       type="button"
       onClick={onClick}
       className={cx(
-        'inline-flex items-center gap-1 text-[10.5px] font-semibold tracking-[0.09em] uppercase transition-colors',
-        active ? 'text-ink-2' : 'text-ink-3 hover:text-ink-2',
+        'inline-flex items-center gap-1 text-[11.5px] font-semibold tracking-[0.08em] uppercase transition-colors',
+        active ? 'text-ink' : 'text-ink-3 hover:text-ink-2',
         className,
       )}
     >
       {label}
-      {active && (dir === 'asc' ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />)}
+      {active && (dir === 'asc' ? <ArrowUp className="size-3.5" /> : <ArrowDown className="size-3.5" />)}
     </button>
   )
 }
 
 export default function Deals() {
   const [params, setParams] = useSearchParams()
-  const { isDemo, mode } = useConnection()
+  const { isDemo, mode, path, api: { getDeals } } = useConnection()
   const [search, setSearch] = useState(params.get('search') ?? '')
   const [stage, setStage] = useState('All')
   const [status, setStatus] = useState('All')
@@ -239,23 +241,21 @@ export default function Deals() {
   const filtersActive = stage !== 'All' || status !== 'All' || Boolean(search)
 
   return (
-    <div className="mx-auto max-w-[1440px] space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+    <div className="mx-auto max-w-[1440px] space-y-5">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-[20px] font-semibold tracking-[-0.025em] text-ink">Deals</h1>
-            {isDemo && (
-              <span className="rounded border border-[#4a3a17] bg-[#1c1709] px-1.5 py-px text-[9.5px] font-semibold tracking-wide text-[#f7c46c] uppercase">
-                Sample data
-              </span>
-            )}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="font-display text-[26px] leading-tight font-bold tracking-[-0.03em] text-ink">Deals</h1>
+            {isDemo && <span className="sample-tag">Sample data</span>}
           </div>
-          <p className="mt-0.5 text-[12px] text-ink-3">
-            {loading ? 'Loading pipeline…' : `${filtered.length} of ${deals.length} deals · ${formatCompact(totalValue)} total value`}
+          <p className="mt-1 text-[13.5px] text-ink-3">
+            {loading
+              ? 'Loading pipeline…'
+              : `${filtered.length} of ${deals.length} deals · ${formatCompact(totalValue)} total value`}
           </p>
         </div>
         <button type="button" className="btn btn-primary" onClick={() => setShowCreate(true)}>
-          <Plus className="size-3.5" />
+          <Plus className="size-4" />
           New deal
         </button>
       </div>
@@ -263,62 +263,60 @@ export default function Deals() {
       <SectionCard
         title={
           <span className="flex items-center gap-2">
-            All opportunities
-            {filtersActive && <span className="text-[10px] font-normal text-ink-3">filtered</span>}
+            All deals
+            {filtersActive && <span className="text-[12px] font-normal text-ink-3">filtered</span>}
           </span>
         }
         action={
-          <div className="flex items-center gap-1.5">
-            {filtersActive && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearch('')
-                  setStage('All')
-                  setStatus('All')
-                }}
-                className="text-[11px] text-ink-3 transition-colors hover:text-ink"
-              >
-                Clear
-              </button>
-            )}
-          </div>
+          filtersActive && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('')
+                setStage('All')
+                setStatus('All')
+              }}
+              className="text-[13px] font-medium text-brand-2 transition-colors hover:underline"
+            >
+              Clear filters
+            </button>
+          )
         }
       >
         {/* toolbar */}
-        <div className="flex flex-col gap-2.5 border-b border-line px-3 py-2.5 lg:flex-row lg:items-center">
+        <div className="flex flex-col gap-3 border-b border-line px-4 py-3 lg:flex-row lg:items-center">
           <div className="relative w-full lg:max-w-xs">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-ink-3" />
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-3" />
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search company, owner or industry"
+              placeholder="Search company, owner, or industry"
               aria-label="Search deals list"
-              className="h-8 w-full rounded-md border border-line bg-[#0a0c0e] pr-7 pl-8 text-[12px] text-ink placeholder:text-ink-3 hover:border-line-2 focus:border-[#3b3a7a] focus:outline-none"
+              className="h-9 w-full rounded-lg border border-line bg-inset pr-8 pl-9 text-[13.5px] text-ink placeholder:text-ink-3 hover:border-line-2 focus:border-brand focus:outline-none"
             />
             {search && (
               <button
                 type="button"
                 onClick={() => setSearch('')}
-                className="absolute top-1/2 right-2 -translate-y-1/2 text-ink-3 hover:text-ink"
+                className="absolute top-1/2 right-2.5 -translate-y-1/2 text-ink-3 hover:text-ink"
                 aria-label="Clear search"
               >
-                <X className="size-3" />
+                <X className="size-4" />
               </button>
             )}
           </div>
 
-          <div className="flex flex-1 flex-wrap items-center gap-1">
+          <div className="flex flex-1 flex-wrap items-center gap-1.5">
             {FILTER_STAGES.map((s) => (
               <button
                 key={s}
                 type="button"
                 onClick={() => setStage(s)}
                 className={cx(
-                  'h-7 rounded-md border px-2 text-[11px] font-medium transition-colors',
+                  'h-8 rounded-lg border px-2.5 text-[12.5px] font-medium transition-colors',
                   stage === s
-                    ? 'border-[#34317a] bg-[#1b1a33] text-brand-2'
-                    : 'border-transparent text-ink-3 hover:bg-[#14171b] hover:text-ink-2',
+                    ? 'border-brand-border bg-brand-soft text-brand-2'
+                    : 'border-transparent text-ink-3 hover:bg-hover hover:text-ink',
                 )}
               >
                 {s}
@@ -326,13 +324,13 @@ export default function Deals() {
             ))}
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <SlidersHorizontal className="size-3.5 text-ink-3" />
+          <div className="flex items-center gap-2">
+            <SlidersHorizontal className="size-4 text-ink-3" />
             <select
               value={status}
               onChange={(e) => setStatus(e.target.value)}
               aria-label="Filter by status"
-              className="h-7 rounded-md border border-line bg-[#0a0c0e] px-1.5 text-[11px] text-ink-2 focus:border-[#3b3a7a] focus:outline-none"
+              className="h-9 rounded-lg border border-line bg-inset px-2.5 text-[13px] text-ink-2 focus:border-brand focus:outline-none"
             >
               <option value="All">All statuses</option>
               {STATUSES.map((s) => (
@@ -351,9 +349,9 @@ export default function Deals() {
             onRetry={reload}
           />
         ) : loading ? (
-          <div className="space-y-2 p-4">
+          <div className="space-y-2.5 p-5">
             {Array.from({ length: 6 }).map((_, i) => (
-              <Skeleton key={i} className="h-11" />
+              <Skeleton key={i} className="h-12" />
             ))}
           </div>
         ) : filtered.length === 0 ? (
@@ -363,7 +361,7 @@ export default function Deals() {
             description={
               filtersActive
                 ? 'Try a different search term or clear the stage and status filters.'
-                : 'Create your first deal and DealMind will start building a memory for it.'
+                : 'Create your first deal and DealMind will start tracking interactions and citations for it.'
             }
             action={
               filtersActive ? (
@@ -380,7 +378,7 @@ export default function Deals() {
                 </button>
               ) : (
                 <button type="button" className="btn btn-primary" onClick={() => setShowCreate(true)}>
-                  <Plus className="size-3.5" />
+                  <Plus className="size-4" />
                   New deal
                 </button>
               )
@@ -390,7 +388,7 @@ export default function Deals() {
           <>
             {/* desktop table */}
             <div className="hidden md:block">
-              <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.1fr)_36px] items-center gap-3 border-b border-line px-4 py-2">
+              <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.1fr)_36px] items-center gap-3 border-b border-line px-5 py-2.5">
                 <SortHeader label="Company" active={sort.key === 'company'} dir={sort.dir} onClick={() => toggleSort('company')} />
                 <SortHeader label="Value" active={sort.key === 'value'} dir={sort.dir} onClick={() => toggleSort('value')} />
                 <span className="eyebrow">Stage</span>
@@ -400,24 +398,24 @@ export default function Deals() {
               </div>
               <ul>
                 {filtered.map((deal) => (
-                  <li key={deal.id} className="border-b border-line/70 last:border-b-0">
+                  <li key={deal.id} className="border-b border-line/75 last:border-b-0">
                     <Link
-                      to={`/deals/${deal.id}`}
-                      className="row-hover group grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.1fr)_36px] items-center gap-3 px-4 py-2.5"
+                      to={path(`/deals/${deal.id}`)}
+                      className="row-hover group grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.1fr)_36px] items-center gap-3 px-5 py-3"
                     >
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <span className="flex size-7 shrink-0 items-center justify-center rounded-[6px] border border-line bg-[#15181c] text-[9.5px] font-semibold text-ink-2">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-line bg-raised text-[11.5px] font-semibold text-ink-2">
                           {deal.company.slice(0, 2).toUpperCase()}
                         </span>
                         <div className="min-w-0">
-                          <p className="truncate text-[12.5px] font-medium text-ink">{deal.company}</p>
-                          <p className="truncate text-[10.5px] text-ink-3">
+                          <p className="truncate text-[14px] font-semibold text-ink">{deal.company}</p>
+                          <p className="truncate text-[12px] text-ink-3">
                             {deal.owner}
                             {deal.industry && deal.industry !== '—' ? ` · ${deal.industry}` : ''}
                           </p>
                         </div>
                       </div>
-                      <p className="num truncate text-[12px] text-ink-2">{formatCurrency(deal.value)}</p>
+                      <p className="num truncate text-[13.5px] font-medium text-ink-2">{formatCurrency(deal.value)}</p>
                       <div>
                         <Badge tone={stageTone(deal.stage)}>{deal.stage}</Badge>
                       </div>
@@ -427,12 +425,12 @@ export default function Deals() {
                         </Badge>
                       </div>
                       <div className="min-w-0">
-                        <p className="truncate text-[11.5px] text-ink-2">{formatRelative(deal.lastInteractionAt)}</p>
-                        <p className="text-[10px] text-ink-3">
+                        <p className="truncate text-[13px] text-ink-2">{formatRelative(deal.lastInteractionAt)}</p>
+                        <p className="text-[12px] text-ink-3">
                           {deal.interactionCount ? `${deal.interactionCount} interactions` : 'No interactions'}
                         </p>
                       </div>
-                      <ChevronRight className="size-4 justify-self-end text-ink-3 transition-transform group-hover:translate-x-0.5 group-hover:text-ink-2" />
+                      <ChevronRight className="size-4.5 justify-self-end text-ink-3 transition-transform group-hover:translate-x-0.5 group-hover:text-ink" />
                     </Link>
                   </li>
                 ))}
@@ -443,25 +441,25 @@ export default function Deals() {
             <ul className="divide-y divide-line md:hidden">
               {filtered.map((deal) => (
                 <li key={deal.id}>
-                  <Link to={`/deals/${deal.id}`} className="row-hover block px-4 py-3">
+                  <Link to={path(`/deals/${deal.id}`)} className="row-hover block px-4 py-3.5">
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <span className="flex size-7 shrink-0 items-center justify-center rounded-[6px] border border-line bg-[#15181c] text-[9.5px] font-semibold text-ink-2">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-line bg-raised text-[11.5px] font-semibold text-ink-2">
                           {deal.company.slice(0, 2).toUpperCase()}
                         </span>
                         <div className="min-w-0">
-                          <p className="truncate text-[13px] font-medium text-ink">{deal.company}</p>
-                          <p className="truncate text-[10.5px] text-ink-3">{deal.owner}</p>
+                          <p className="truncate text-[14px] font-semibold text-ink">{deal.company}</p>
+                          <p className="truncate text-[12px] text-ink-3">{deal.owner}</p>
                         </div>
                       </div>
-                      <p className="num shrink-0 text-[12px] text-ink-2">{formatCompact(deal.value)}</p>
+                      <p className="num shrink-0 text-[13.5px] font-medium text-ink-2">{formatCompact(deal.value)}</p>
                     </div>
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2">
                       <Badge tone={stageTone(deal.stage)}>{deal.stage}</Badge>
                       <Badge tone={statusTone(deal.status)} dot>
                         {deal.status}
                       </Badge>
-                      <span className="ml-auto text-[10px] text-ink-3">{formatRelative(deal.lastInteractionAt)}</span>
+                      <span className="ml-auto text-[12px] text-ink-3">{formatRelative(deal.lastInteractionAt)}</span>
                     </div>
                   </Link>
                 </li>
@@ -471,16 +469,16 @@ export default function Deals() {
         )}
       </SectionCard>
 
-      <p className="flex items-center gap-1.5 px-1 text-[10.5px] text-ink-3">
-        <Users className="size-3" />
-        Deal ownership, stage and status are stored per deal. Interactions and AI evidence live on the deal page.
+      <p className="flex items-center gap-2 px-1 text-[12.5px] text-ink-3">
+        <Users className="size-3.5" />
+        Interactions, Concerns, Objections, and Citations live on each Deal detail page.
       </p>
 
       <Modal
         open={showCreate}
         onClose={closeCreate}
         title="Create deal"
-        description="Add an opportunity to Northstar Sales. It is saved through the backend API."
+        description={isDemo ? 'Add a sample opportunity in this browser.' : 'Add an opportunity to your workspace.'}
       >
         <CreateDealForm onClose={closeCreate} />
       </Modal>

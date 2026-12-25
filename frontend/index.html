@@ -1,15 +1,36 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en" data-theme="paper">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#08090a" />
+    <meta name="theme-color" content="#f6f7f8" />
     <meta
       name="description"
-      content="DealMind — AI sales intelligence that remembers every customer conversation, surfaces risk and prepares you for the next meeting."
+      content="DealMind — turns recorded customer conversations into Deal Briefs, risk tracking, and clickable Customer Quotes."
     />
-    <title>DealMind — AI Sales Intelligence</title>
+    <title>DealMind — Sales Intelligence</title>
+    <script>
+      (function () {
+        try {
+          var metaColors = { paper: '#f6f7f8', ink: '#111317' };
+          var legacyMap = {
+            paper: 'paper',
+            daylight: 'paper',
+            ink: 'ink',
+            obsidian: 'ink',
+            midnight: 'ink',
+            graphite: 'ink',
+          };
+          var stored = localStorage.getItem('dealmind.theme');
+          var theme = stored && legacyMap[stored] ? legacyMap[stored] : 'paper';
+          document.documentElement.setAttribute('data-theme', theme);
+          document.documentElement.classList.toggle('dark', theme === 'ink');
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', metaColors[theme]);
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
