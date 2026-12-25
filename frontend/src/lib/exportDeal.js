@@ -79,39 +79,18 @@ export function isCustomerSpeechQuote({
       .filter(Boolean),
   )
 
-  // Check if the quote itself begins with a speaker/note prefix.
-  const quotePrefix = SPEAKER_PREFIX.exec(text)
-  if (quotePrefix) {
-    const verdict = classifySpeaker(quotePrefix[1], quotePrefix[2], internalNames, contactNames)
-    if (verdict === 'internal') return false
-    if (verdict === 'customer') return true
+  // A citation can span multiple speakers. Only export an attributable single turn.
+  const source = sourceInteraction?.content
+  const type = normalizeText(sourceInteraction?.type ?? sourceInteraction?.interaction_type)
+  if (!source || !text || /[\r\n\u2028\u2029]/.test(text) || ['note', 'internal_note'].includes(type)) return false
+  const line = findQuoteLine(source, text)
+  if (!line || source.toLowerCase().indexOf(text.toLowerCase()) !== source.toLowerCase().lastIndexOf(text.toLowerCase())) return false
+  const speaker = SPEAKER_PREFIX.exec(line)
+  if (speaker) {
+    if (/\s(?:rep|internal|sales|team|agent|host):/i.test(speaker[3])) return false
+    return classifySpeaker(speaker[1], speaker[2], internalNames, contactNames) === 'customer'
   }
-
-  // Check the source interaction line where the quote appears.
-  if (sourceInteraction) {
-    const line = findQuoteLine(sourceInteraction.content, text)
-    if (line) {
-      const linePrefix = SPEAKER_PREFIX.exec(line)
-      if (linePrefix) {
-        const verdict = classifySpeaker(linePrefix[1], linePrefix[2], internalNames, contactNames)
-        if (verdict === 'internal') return false
-        if (verdict === 'customer') return true
-      }
-    }
-
-    const type = normalizeText(sourceInteraction.type ?? sourceInteraction.interaction_type)
-    if (type === 'note' || type === 'internal_note') {
-      // Plain internal notes are never treated as customer speech unless explicitly attributed above.
-      return Boolean(contactName && matchesNameSet(contactName, contactNames))
-    }
-  }
-
-  // Explicit contact attribution to a linked customer contact.
-  if (contactName && matchesNameSet(contactName, contactNames)) {
-    return true
-  }
-
-  return false
+  return type === 'email' && Boolean(contactName && matchesNameSet(contactName, contactNames))
 }
 
 export function extractCustomerQuotes({ deal, brief, currentUserName = null }) {

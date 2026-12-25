@@ -103,6 +103,20 @@ const BRIEF = {
 }
 
 describe('exportDeal', () => {
+  it('omits mixed speakers, internal notes and missing sources even with contact attribution', () => {
+    const quote = 'Customer: Pilot approved.\nRep: Internal discount limit 15%.'
+    const deal = { ...DEAL, interactions: [
+      { id: 'call', type: 'call', content: quote },
+      { id: 'note', type: 'note', content: 'Private pricing' },
+    ] }
+    const references = [
+      { interactionId: 'call', quote },
+      { interactionId: 'note', quote: 'Private pricing', contactName: 'Priya Nair' },
+      { interactionId: 'missing', quote: 'Customer: Unverified' },
+    ]
+    expect(extractCustomerQuotes({ deal, brief: { references } })).toEqual([])
+  })
+
   it('uses the required internal preview warning label', () => {
     expect(EXPORT_PREVIEW_LABEL).toBe('Internal - check before sharing with a customer')
   })

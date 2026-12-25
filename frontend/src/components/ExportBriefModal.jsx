@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { useMemo, useState } from 'react'
 import { Check, Copy, FileText, Printer, Share2 } from 'lucide-react'
 import {
@@ -24,6 +25,11 @@ const TOGGLES = [
 ]
 
 export default function ExportBriefModal({ open, deal, brief, onClose }) {
+  // Unmount form state on close so sensitive export options never carry over.
+  return open ? <OpenExport deal={deal} brief={brief} onClose={onClose} /> : null
+}
+
+function OpenExport({ deal, brief, onClose }) {
   const { account, path } = useConnection()
   const { push } = useToast()
   const [format, setFormat] = useState('whatsapp')
@@ -88,8 +94,16 @@ export default function ExportBriefModal({ open, deal, brief, onClose }) {
   }
 
   return (
+    <>
+    {format === 'pdf' && createPortal(
+      <section id="brief-print">
+        <h1>{deal?.company} — Brief</h1>
+        <p>{EXPORT_PREVIEW_LABEL}</p>
+        <pre>{previewText}</pre>
+      </section>, document.body,
+    )}
     <Modal
-      open={open}
+      open
       onClose={onClose}
       title="Share & export Brief"
       width="max-w-2xl"
@@ -204,5 +218,6 @@ export default function ExportBriefModal({ open, deal, brief, onClose }) {
         )}
       </div>
     </Modal>
+    </>
   )
 }

@@ -5,7 +5,7 @@ from typing import Annotated
 from uuid import UUID, uuid4
 
 from fastapi import Depends, Request
-from sqlalchemy import create_engine, delete, event, func, insert, or_, select, update
+from sqlalchemy import create_engine, delete, event, func, insert, or_, select, text, update
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import IntegrityError
 
@@ -119,13 +119,21 @@ class Database:
                 select(self.profiles.c.id, self.profiles.c.active)
                 .where(self.profiles.c.id == user.id)
             ).mappings().one_or_none()
-            if existing is not None:
-                return self.active_account(user.id) if existing["active"] else None
+        if existing is not None:
+            return self.active_account(user.id) if existing["active"] else None
 
         now = datetime.now(UTC)
         workspace_id = uuid4()
         try:
             with self.engine.begin() as connection:
+                # Hosted signup must match a confirmed, non-anonymous Auth identity.
+                if self.schema and not connection.scalar(text("""
+                    SELECT 1 FROM auth.users
+                    WHERE id = :uid AND lower(email) = lower(:email)
+                      AND email_confirmed_at IS NOT NULL AND NOT is_anonymous
+                      AND deleted_at IS NULL
+                """), {"uid": user.id, "email": email}):
+                    return None
                 connection.execute(insert(self.workspaces).values(
                     id=workspace_id, name=workspace_name, timezone=timezone, created_at=now,
                 ))

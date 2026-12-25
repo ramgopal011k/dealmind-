@@ -509,3 +509,13 @@
     print-color-adjust: exact;
   }
 }
+
+@media screen {
+  #brief-print { display: none; }
+}
+
+@media print {
+  body:has(> #brief-print) > :not(#brief-print) { display: none !important; }
+  body:has(> #brief-print) { overflow: visible !important; }
+  #brief-print pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12pt/1.5 sans-serif; }
+}
