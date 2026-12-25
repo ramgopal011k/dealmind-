@@ -144,9 +144,25 @@ export function extractCustomerQuotes({ deal, brief, currentUserName = null }) {
   return result
 }
 
-function getOpenObjections(deal, brief) {
+function getOpenObjections(deal, brief, { includeInternalNotes = false } = {}) {
   const source = brief?.unresolvedObjections ?? deal?.objections ?? []
-  return source.filter((item) => !item.status || item.status === 'open')
+  const interactionMap = new Map((deal?.interactions ?? []).map((item) => [item.id, item]))
+  return source.filter((item) => {
+    if (item.status && item.status !== 'open') return false
+    if (includeInternalNotes) return true
+    const ids = [
+      ...(item.sourceInteractionId ? [item.sourceInteractionId] : []),
+      ...(Array.isArray(item.sourceInteractionIds) ? item.sourceInteractionIds : []),
+    ]
+    if (!ids.length) return true
+    const sources = ids.map((id) => interactionMap.get(id)).filter(Boolean)
+    if (!sources.length) return true
+    const allNotes = sources.every((src) =>
+      ['note', 'internal_note'].includes(normalizeText(src.type ?? src.interaction_type)),
+    )
+    if (allNotes) return false
+    return true
+  })
 }
 
 export function formatBriefExport({
@@ -173,7 +189,9 @@ export function formatBriefExport({
     }
   }
 
-  const openObjections = getOpenObjections(deal, brief)
+  const openObjections = getOpenObjections(deal, brief, {
+    includeInternalNotes: opts.includeInternalNotes,
+  })
   lines.push('')
   lines.push(bold('Open objections (blockers)'))
   if (openObjections.length) {

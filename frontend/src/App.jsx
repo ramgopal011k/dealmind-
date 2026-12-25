@@ -7,7 +7,7 @@ import { ToastProvider } from './components/primitives'
 import { SessionContext, WorkspaceContext, useConnection, useSession } from './lib/useConnection'
 import { ThemeProvider } from './lib/useTheme'
 import { useAsync } from './lib/useAsync'
-import { API_BASE, getAccount, signOut, subscribeSession, workspaceApi } from './services/api'
+import { API_BASE, apiConfigError, apiConfigured, getAccount, signOut, subscribeSession, workspaceApi } from './services/api'
 import { demo } from './services/demo'
 import Today from './pages/Today'
 import Deals from './pages/Deals'
@@ -95,6 +95,15 @@ function PrivateWorkspace() {
   } : null, [profile.data, userId, effectiveTimezone])
   const [signOutError, setSignOutError] = useState('')
 
+  if (!apiConfigured) {
+    return (
+      <AuthFrame title="API not configured" description={apiConfigError}>
+        <p className="mt-4 text-[13.5px] leading-relaxed text-ink-3">
+          Configure <code className="font-mono text-ink">VITE_API_BASE_URL</code> in your build environment and redeploy.
+        </p>
+      </AuthFrame>
+    )
+  }
   if (ready && !session) {
     return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
   }

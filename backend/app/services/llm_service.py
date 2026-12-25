@@ -157,16 +157,18 @@ class LLMService:
         self._provider_label = "Groq"
 
         if settings.llm_base_url:
-            self.model = settings.llm_model or settings.groq_model
+            custom_model = (settings.llm_model or "").strip() or None
+            self.model = custom_model
             self.timeout = float(settings.llm_timeout_seconds)
             self.reasoning_effort = (settings.llm_reasoning_effort or "").strip() or None
-            base = str(settings.llm_base_url).rstrip("/")
-            self._chat_url = f"{base}/chat/completions"
             self._provider_label = "LLM endpoint"
-            headers = {"Content-Type": "application/json"}
-            if settings.llm_api_key:
-                headers["Authorization"] = f"Bearer {settings.llm_api_key.get_secret_value()}"
-            self._http_client = httpx.Client(headers=headers, timeout=self.timeout)
+            if custom_model:
+                base = str(settings.llm_base_url).rstrip("/")
+                self._chat_url = f"{base}/chat/completions"
+                headers = {"Content-Type": "application/json"}
+                if settings.llm_api_key:
+                    headers["Authorization"] = f"Bearer {settings.llm_api_key.get_secret_value()}"
+                self._http_client = httpx.Client(headers=headers, timeout=self.timeout)
         else:
             self.model = settings.groq_model
             self.timeout = GROQ_TIMEOUT
@@ -201,6 +203,8 @@ class LLMService:
         question: str | None = None,
     ) -> Output:
         if not self.is_configured:
+            if self._provider_label == "LLM endpoint":
+                raise AIUnavailable("LLM_MODEL must be set when LLM_BASE_URL is configured.")
             raise AIUnavailable("Groq is not configured")
         context = {
             "deal": deal.model_dump(mode="json", exclude={"owner_id", "owner_name"}),
@@ -301,9 +305,17 @@ class LLMService:
             logger.warning("%s rejected the request (status %s)", self._provider_label, response.status_code)
             raise AIUnavailable(f"{self._provider_label} is unavailable")
         choices = body.get("choices") if isinstance(body, dict) else None
-        if not choices or choices[0].get("finish_reason") not in ("stop", None):
+        if (
+            not isinstance(choices, list)
+            or not choices
+            or not isinstance(choices[0], dict)
+            or choices[0].get("finish_reason") not in ("stop", None)
+        ):
             raise InvalidAIResponse("AI returned an invalid response")
-        content = (choices[0].get("message") or {}).get("content") or ""
+        message = choices[0].get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, str):
+            raise InvalidAIResponse("AI returned an invalid response")
         try:
             return schema.model_validate_json(content)
         except ValidationError as error:

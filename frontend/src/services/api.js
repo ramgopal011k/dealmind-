@@ -1,6 +1,24 @@
 import { createClient } from '@supabase/supabase-js'
 
-export const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000').replace(/\/$/, '')
+export const API_CONFIG_ERROR =
+  'API base URL is not configured for this production build. Set VITE_API_BASE_URL (or an empty value for same-origin hosting) and rebuild.'
+
+export function resolveApiConfig(env = import.meta.env) {
+  const raw = env?.VITE_API_BASE_URL
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim().replace(/\/$/, '')
+    return { apiBase: trimmed, configured: true, error: null }
+  }
+  if (env?.PROD) {
+    return { apiBase: '', configured: false, error: API_CONFIG_ERROR }
+  }
+  return { apiBase: 'http://localhost:8000', configured: true, error: null }
+}
+
+const apiConfig = resolveApiConfig()
+export const API_BASE = apiConfig.apiBase
+export const apiConfigured = apiConfig.configured
+export const apiConfigError = apiConfig.error
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
 const supabaseKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
@@ -50,6 +68,7 @@ export function subscribeSession(onSession) {
 }
 
 export async function getAuthConfig() {
+  if (!apiConfigured) return { self_signup: false, error: apiConfigError }
   const fallback = import.meta.env.VITE_ALLOW_SELF_SIGNUP === 'true'
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), 5000)
@@ -136,6 +155,7 @@ function detectBrowserTimezone() {
 }
 
 async function request(path, userId, { method = 'GET', body, timeout = 20000 } = {}) {
+  if (!apiConfigured) throw new ApiError(apiConfigError, 503)
   const { data: { session }, error } = await authClient().getSession()
   if (error || !session || session.user.id !== userId) throw new ApiError(messages[401], 401)
 

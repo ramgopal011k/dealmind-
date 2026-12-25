@@ -585,3 +585,37 @@ def test_llm_reasoning_effort_sent_only_for_custom_endpoint_when_set(monkeypatch
         resp = client.post(f"/api/deals/{deal_id}/ask", json={"question": "What did they ask?"})
         assert resp.status_code == 200
         assert "reasoning_effort" not in groq_bodies[0]
+
+
+def test_custom_llm_requires_llm_model_and_handles_malformed_choice(settings):
+    missing_model = llm_service.LLMService(
+        settings.model_copy(
+            update={
+                "groq_api_key": None,
+                "llm_base_url": "http://localhost:11434/v1",
+                "llm_model": None,
+            }
+        )
+    )
+    try:
+        assert not missing_model.is_configured
+        assert missing_model.model is None
+    finally:
+        missing_model.close()
+
+    with workspace_client(settings.model_copy(update={
+        "groq_api_key": None,
+        "llm_base_url": "http://localhost:11434/v1",
+        "llm_model": "qwen3.5:4b",
+    })) as client:
+        deal_id = post_deal(client)["id"]
+        post_note(client, deal_id, "Customer: We need SOC2 before signing.", interaction_type="call")
+
+        def malformed_handler(_request):
+            return httpx.Response(200, json={"choices": [None]})
+
+        svc = client.app.state.llm
+        svc._http_client.close()
+        svc._http_client = httpx.Client(transport=httpx.MockTransport(malformed_handler))
+        res = client.post(f"/api/deals/{deal_id}/ask", json={"question": "What did they need?"})
+        assert res.status_code == 502, res.text

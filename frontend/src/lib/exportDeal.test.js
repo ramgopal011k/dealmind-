@@ -192,4 +192,43 @@ describe('exportDeal', () => {
     expect(whatsapp).toContain('Internal debrief note')
     expect(whatsapp).toContain('https://dealmind.app/deals/deal-acme')
   })
+
+  it('hides verbatim objection labels sourced from internal notes unless internal notes are enabled', () => {
+    const dealWithNoteObjection = {
+      ...DEAL,
+      objections: [
+        {
+          id: 'obj-note',
+          label: 'Internal note: I think the CFO looked skeptical about timeline.',
+          status: 'open',
+          severity: 'high',
+          quote: 'Internal note: I think the CFO looked skeptical about timeline.',
+          sourceInteractionIds: ['int-2'],
+        },
+      ],
+    }
+    const briefWithNoteObjection = {
+      ...BRIEF,
+      unresolvedObjections: dealWithNoteObjection.objections,
+    }
+
+    const defaultOut = formatBriefExport({
+      format: 'slack',
+      deal: dealWithNoteObjection,
+      brief: briefWithNoteObjection,
+      dealUrl: 'https://dealmind.app/deals/deal-acme',
+      currentUserName: 'Rhea Kapoor',
+    })
+    expect(defaultOut).not.toContain('CFO looked skeptical')
+
+    const withInternal = formatBriefExport({
+      format: 'slack',
+      deal: dealWithNoteObjection,
+      brief: briefWithNoteObjection,
+      dealUrl: 'https://dealmind.app/deals/deal-acme',
+      currentUserName: 'Rhea Kapoor',
+      options: { includeInternalNotes: true },
+    })
+    expect(withInternal).toContain('CFO looked skeptical')
+  })
 })
