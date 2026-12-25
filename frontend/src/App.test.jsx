@@ -20,5 +20,6 @@ describe('App signed-out routing', () => {
     window.history.pushState({}, '', '/')
     render(<App />)
     expect(await screen.findByText(/Know what was said before every call/i)).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/login')
   })
 })

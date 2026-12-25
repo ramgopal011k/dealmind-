@@ -7,7 +7,7 @@ import { ToastProvider } from './components/primitives'
 import { SessionContext, WorkspaceContext, useConnection, useSession } from './lib/useConnection'
 import { ThemeProvider } from './lib/useTheme'
 import { useAsync } from './lib/useAsync'
-import { API_BASE, apiConfigError, apiConfigured, getAccount, signOut, subscribeSession, workspaceApi } from './services/api'
+import { API_BASE, apiConfigError, apiConfigured, authConfigured, getAccount, signOut, subscribeSession, workspaceApi } from './services/api'
 import { demo } from './services/demo'
 import Today from './pages/Today'
 import Deals from './pages/Deals'
@@ -54,7 +54,11 @@ function DemoWorkspace() {
 }
 
 function AccountRoutes() {
-  const [state, setState] = useState({ ready: false, session: null, recovery: false })
+  const [state, setState] = useState(() => ({
+    ready: !authConfigured,
+    session: null,
+    recovery: false,
+  }))
   useEffect(() => subscribeSession((session, event) => {
     setState((last) => ({
       ready: true,
@@ -105,7 +109,14 @@ function PrivateWorkspace() {
     )
   }
   if (ready && !session) {
-    return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
+    const from = location.pathname + location.search
+    return (
+      <Navigate
+        to="/login"
+        replace
+        state={from === '/' ? undefined : { from }}
+      />
+    )
   }
   if (userId && profile.status === 'error') {
     return (
