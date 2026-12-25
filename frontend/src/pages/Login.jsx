@@ -49,9 +49,6 @@ export function AuthFrame({ title, description, children }) {
           <h1 className="font-display text-[28px] font-bold tracking-[-0.025em] text-ink">{title}</h1>
           <p className="mt-2 text-[14px] leading-relaxed text-ink-2">{description}</p>
           {children}
-          <Link to="/demo" className={`mt-5 inline-flex min-h-10 items-center rounded text-[13.5px] font-medium text-brand-2 underline underline-offset-4 hover:text-ink ${focus}`}>
-            Explore the sample demo →
-          </Link>
         </div>
       </section>
     </main>

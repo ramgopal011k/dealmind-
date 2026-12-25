@@ -16,7 +16,7 @@ test('demo mode walks Today, Deals, Deal Brief, Customer Quote source viewer, an
   // 1. Load Today at /demo cleanly without external Supabase or Groq keys
   await page.goto('/demo')
   await expect(page).toHaveURL(/\/demo$/)
-  await expect(page.getByText('Demo mode')).toBeVisible()
+  await expect(page.getByText('Demo mode')).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Today', exact: true })).toBeVisible()
 
   const primaryNav = page.getByRole('navigation', { name: 'Primary' })
@@ -53,7 +53,8 @@ test('demo mode walks Today, Deals, Deal Brief, Customer Quote source viewer, an
   await page.keyboard.press('Escape')
   await expect(sourceDialog).not.toBeVisible()
 
-  // 5. Verify the Interaction timeline renders with recorded Interactions
+  // 5. Switch to the Timeline tab and verify the Interaction timeline renders with recorded Interactions
+  await page.getByRole('tab', { name: 'Timeline' }).click()
   const timeline = page.locator('section[aria-label="Interaction timeline"]')
   await expect(timeline).toBeVisible()
   await expect(timeline.locator('article').first()).toBeVisible()

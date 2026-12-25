@@ -147,17 +147,19 @@ describe('DealDetail state reset and citation highlight cleanup', () => {
     expect(generateBriefing).not.toHaveBeenCalled()
 
     // Populate Ask DealMind chat on Deal A
+    await user.click(screen.getByRole('tab', { name: 'Ask DealMind' }))
     const askInput = screen.getByLabelText('Ask DealMind a question')
     await user.type(askInput, 'What did Acme ask about security?')
     await user.click(screen.getByRole('button', { name: 'Send question' }))
     expect(await screen.findByText('Acme asked for SOC2 report during the security review call.')).toBeInTheDocument()
 
     // Populate draft interaction note on Deal A
+    await user.click(screen.getByRole('tab', { name: 'Timeline' }))
     const noteInput = screen.getByLabelText('New interaction note')
     await user.type(noteInput, 'Unsaved draft note for Acme')
     expect(noteInput).toHaveValue('Unsaved draft note for Acme')
 
-    // Switch directly to Deal B
+    // Switch directly to Deal B (resets back to Brief tab)
     await user.click(screen.getByRole('link', { name: 'Go to Deal B' }))
     expect(await screen.findByRole('heading', { name: 'Northwind Traders' })).toBeInTheDocument()
 
@@ -165,6 +167,7 @@ describe('DealDetail state reset and citation highlight cleanup', () => {
     expect(await screen.findByText('Northwind Q1 pilot aligned')).toBeInTheDocument()
     expect(screen.getByText('Deterministic fallback')).toBeInTheDocument()
     expect(screen.queryByText('Acme asked for SOC2 report during the security review call.')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: 'Timeline' }))
     expect(screen.getByLabelText('New interaction note')).toHaveValue('')
   })
 
