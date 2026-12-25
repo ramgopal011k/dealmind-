@@ -15,6 +15,7 @@ import DealDetail from './pages/DealDetail'
 import Portfolio from './pages/Portfolio'
 import Settings from './pages/Settings'
 import NotFound from './pages/NotFound'
+import Landing from './pages/Landing'
 import Login, { AuthFrame, ResetPassword } from './pages/Login'
 
 const demoWorkspace = {
@@ -109,14 +110,10 @@ function PrivateWorkspace() {
     )
   }
   if (ready && !session) {
-    const from = location.pathname + location.search
-    return (
-      <Navigate
-        to="/login"
-        replace
-        state={from === '/' ? undefined : { from }}
-      />
-    )
+    if (location.pathname === '/') {
+      return <Landing />
+    }
+    return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
   }
   if (userId && profile.status === 'error') {
     return (
